@@ -388,6 +388,7 @@ public class NativeTraceTests
                 window.Show();
                 Pump();
                 Assert.Equal("Token Trail - Model Monitor", window.Title);
+                Assert.NotNull(window.Icon);
                 Assert.Null(window.FindName("MonitorTitle"));
                 Assert.Null(window.FindName("BlackTheme"));
                 Assert.Null(window.FindName("WhiteTheme"));

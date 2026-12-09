@@ -5,6 +5,7 @@
     <RootNamespace>TokenTrail.ModelMonitor</RootNamespace>
     <AssemblyTitle>Model Monitor</AssemblyTitle>
     <Product>Model Monitor</Product>
+    <ApplicationIcon>..\..\assets\model-monitor.ico</ApplicationIcon>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
@@ -14,6 +15,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.2" />
     <Resource Include="..\..\assets\logo.png" Link="Assets\logo.png" />
+    <Resource Include="..\..\assets\model-monitor.ico" Link="Assets\model-monitor.ico" />
     <Resource Include="..\..\etw.html" Link="Help\etw.html" />
   </ItemGroup>
 </Project>

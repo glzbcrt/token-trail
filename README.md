@@ -2,11 +2,7 @@
   <img src="assets/logo.png" alt="TokenTrail logo" width="640">
 </p>
 
-A native Windows CUDA inference server for the pinned **Qwen3-0.6B** model.
-One Visual Studio solution, a C/CUDA server and the optional C# WPF Model Monitor, no CMake.
-The model loader, tokenizer, FP32 decoder, sampling, HTTP server, and vendored
-libraries all compile directly into `token-trail.exe`. There is no separate
-core library project; Model Monitor runs independently of inference.
+Token Trail is a learning tool for understanding how language models work. Its inference server is implemented in C with CUDA, using NVTX and ETW to make inference observable. The accompanying Model Monitor lets you watch requests and explore the inference process in real time.
 
 ## Architecture
 

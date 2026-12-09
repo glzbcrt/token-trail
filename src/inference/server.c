@@ -745,6 +745,7 @@ typedef struct {
     const char *model_directory;
     unsigned int port;
     int context_size;
+    bool bf16;
 } ServerOptions;
 
 static bool argument_number(const char *text, unsigned int maximum, unsigned int *value)
@@ -765,9 +766,16 @@ static bool server_arguments(int argc, char **argv, ServerOptions *options)
     memset(options, 0, sizeof(*options));
     options->port = SERVER_DEFAULT_PORT;
     options->context_size = SERVER_DEFAULT_CONTEXT_SIZE;
-    if (argc < 3 || argc > 7 || argc % 2 == 0) { return false; }
+    if (argc < 3 || argc > 8) { return false; }
     unsigned int seen = 0;
-    for (int index = 1; index < argc; index += 2) {
+    for (int index = 1; index < argc;) {
+        if (strcmp(argv[index], "--bf16") == 0) {
+            if (options->bf16) { return false; }
+            options->bf16 = true;
+            ++index;
+            continue;
+        }
+        if (index + 1 >= argc) { return false; }
         int field = strcmp(argv[index], "--model-dir") == 0 ? 0 :
             strcmp(argv[index], "--port") == 0 ? 1 :
             strcmp(argv[index], "--context-size") == 0 ? 2 : 3;
@@ -784,6 +792,7 @@ static bool server_arguments(int argc, char **argv, ServerOptions *options)
             if (!argument_number(value, MODEL_POSITION_LIMIT, &number) || number == 0) { return false; }
             options->context_size = (int)number;
         }
+        index += 2;
     }
     return options->model_directory != NULL;
 }
@@ -791,7 +800,7 @@ static bool server_arguments(int argc, char **argv, ServerOptions *options)
 static int invalid_arguments(void)
 {
     fprintf(stderr, "Invalid server arguments: token-trail --model-dir DIRECTORY [--port 0..65535] "
-            "[--context-size 1..%d] (default %d tokens).\n",
+            "[--context-size 1..%d] [--bf16] (default %d tokens, FP32).\n",
             MODEL_POSITION_LIMIT, SERVER_DEFAULT_CONTEXT_SIZE);
     return EXIT_FAILURE;
 }
@@ -804,6 +813,9 @@ static int server_main(int argc, char **argv)
     if (!server_arguments(argc, argv, &arguments)) { return invalid_arguments(); }
     startup_banner();
     printf("Context size: %d tokens (prompt + output).\n\n", arguments.context_size);
+    printf("Execution precision: %s.\n\n",
+           arguments.bf16 ? "BF16 storage, FP32 accumulation/softmax/logits" : "FP32");
+    engine_etw_set_precision(arguments.bf16);
     char error[MODEL_ERROR_CAPACITY] = "Cannot initialize server shutdown handling.";
     Tokenizer *tokenizer = NULL;
     Model *model = NULL;
@@ -822,7 +834,7 @@ static int server_main(int argc, char **argv)
     if (!tokenizer_open(arguments.model_directory, &tokenizer, error) ||
         !model_open(arguments.model_directory, &model, error)) { goto cleanup; }
     profiling_begin("model.load");
-    bool loaded = gpu_decoder_open(model, arguments.context_size, &decoder, error);
+    bool loaded = gpu_decoder_open(model, arguments.context_size, arguments.bf16, &decoder, error);
     if (!loaded) { profiling_mark("model.load.failed"); }
     profiling_end();
     if (!loaded) { goto cleanup; }
@@ -885,8 +897,8 @@ cleanup:
 
 int wmain(int argc, wchar_t **wide)
 {
-    if (argc < 3 || argc > 7 || argc % 2 == 0) { return invalid_arguments(); }
-    char *argv[7] = {0};
+    if (argc < 3 || argc > 8) { return invalid_arguments(); }
+    char *argv[8] = {0};
     bool valid = true;
     for (int index = 0; index < argc; ++index) {
         argv[index] = utf8_argument(wide[index]);

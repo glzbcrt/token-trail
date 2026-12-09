@@ -3,6 +3,7 @@
 #include "embedding.h"
 #include "profiling.h"
 #include "etw.h"
+#include "cuda_precision.cuh"
 
 #include <cuda_runtime.h>
 #include <math.h>
@@ -19,28 +20,32 @@ static constexpr float EPSILON = (float)MODEL_RMS_NORM_EPSILON;
 
 /* Normalize each row by its root mean square, then apply learned weights.
    One thread reduces a row; Q/K calls treat individual heads as rows. */
-static __global__ void rms_norm(const float *input, const float *weight, float *output,
+template<typename T>
+static __global__ void rms_norm(const T *input, const T *weight, T *output,
                                 int width, int rows)
 {
     int row = (int)(blockIdx.x * blockDim.x + threadIdx.x);
     if (row >= rows) {
         return;
     }
-    const float *source = input + (size_t)row * width;
+    const T *source = input + (size_t)row * width;
     float sum = 0.0f;
     for (int column = 0; column < width; ++column) {
-        sum += source[column] * source[column];
+        float value = scalar_float(source[column]);
+        sum += value * value;
     }
     float scale = rsqrtf(sum / (float)width + EPSILON);
     for (int column = 0; column < width; ++column) {
-        output[(size_t)row * width + column] = weight[column] * (source[column] * scale);
+        output[(size_t)row * width + column] = scalar_store<T>(
+            scalar_float(weight[column]) * (scalar_float(source[column]) * scale));
     }
 }
 
 /* Compute input * weight^T with row-major [output_width, input_width] weights.
    Each thread produces one output scalar using a visible FP32 dot product. */
-static __global__ void linear_projection(const float *input, const float *weight,
-                                         float *output, int input_width, int output_width,
+template<typename T, typename Output>
+static __global__ void linear_projection(const T *input, const T *weight,
+                                         Output *output, int input_width, int output_width,
                                          size_t elements)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -53,14 +58,16 @@ static __global__ void linear_projection(const float *input, const float *weight
     /* Safetensors linear matrices are [output, input]. There are no biases.
        Each thread visibly computes one FP32 dot product, not a cuBLAS call. */
     for (int inner = 0; inner < input_width; ++inner) {
-        sum += input[row * input_width + inner] * weight[column * input_width + inner];
+        sum += scalar_float(input[row * input_width + inner]) *
+            scalar_float(weight[column * input_width + inner]);
     }
-    output[index] = sum;
+    output[index] = scalar_store<Output>(sum);
 }
 
 /* Apply position-dependent RoPE to normalized Q or K, independently per head.
    Explicit positions affect rotations, not the causal visibility of cache rows. */
-static __global__ void rotate_heads(const float *input, const int *positions, float *output,
+template<typename T>
+static __global__ void rotate_heads(const T *input, const int *positions, T *output,
                                     int heads, size_t elements)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -77,13 +84,14 @@ static __global__ void rotate_heads(const float *input, const int *positions, fl
     /* Qwen rotates the two half-vectors, not adjacent even/odd components:
        rotate_half([a,b])=[-b,a]. Q/K RMSNorm has already run per 128-D head. */
     float partner = dimension < HEAD_DIM / 2 ?
-        -input[index + HEAD_DIM / 2] : input[index - HEAD_DIM / 2];
-    output[index] = input[index] * cosine + partner * sine;
+        -scalar_float(input[index + HEAD_DIM / 2]) : scalar_float(input[index - HEAD_DIM / 2]);
+    output[index] = scalar_store<T>(scalar_float(input[index]) * cosine + partner * sine);
 }
 
 /* Fill [new_rows, query_heads, cache_capacity] scaled Q.K scores, mapping query
    heads to their shared KV head and masking future sequence rows with -infinity. */
-static __global__ void attention_scores(const float *query, const float *keys, float *scores,
+template<typename T>
+static __global__ void attention_scores(const T *query, const T *keys, float *scores,
                                         int first, int rows, int capacity)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -101,11 +109,11 @@ static __global__ void attention_scores(const float *query, const float *keys, f
     /* Two consecutive query heads share one K/V head: 0,1 -> 0; 2,3 -> 1.
        Causality is sequence order, independent of the supplied RoPE positions. */
     int kv_head = head / (QUERY_HEADS / KV_HEADS);
-    const float *q = query + ((size_t)query_row * QUERY_HEADS + head) * HEAD_DIM;
-    const float *k = keys + ((size_t)key_row * KV_HEADS + kv_head) * HEAD_DIM;
+    const T *q = query + ((size_t)query_row * QUERY_HEADS + head) * HEAD_DIM;
+    const T *k = keys + ((size_t)key_row * KV_HEADS + kv_head) * HEAD_DIM;
     float score = 0.0f;
     for (int dimension = 0; dimension < HEAD_DIM; ++dimension) {
-        score += q[dimension] * k[dimension];
+        score += scalar_float(q[dimension]) * scalar_float(k[dimension]);
     }
     scores[index] = score * (1.0f / sqrtf((float)HEAD_DIM));
 }
@@ -137,8 +145,9 @@ static __global__ void attention_softmax(float *scores, int first, int rows, int
 
 /* Sum cached V rows weighted by each query/head's attention probabilities.
    The concatenated query-head contexts are projected back to hidden width next. */
-static __global__ void attention_values(const float *scores, const float *values,
-                                        float *output, int first, int rows, int capacity)
+template<typename T>
+static __global__ void attention_values(const float *scores, const T *values,
+                                        T *output, int first, int rows, int capacity)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (index >= (size_t)rows * QUERY_HEADS * HEAD_DIM) {
@@ -151,28 +160,31 @@ static __global__ void attention_values(const float *scores, const float *values
     float sum = 0.0f;
     for (int key = 0; key <= first + row; ++key) {
         sum += scores[((size_t)row * QUERY_HEADS + head) * capacity + key] *
-            values[((size_t)key * KV_HEADS + kv_head) * HEAD_DIM + dimension];
+            scalar_float(values[((size_t)key * KV_HEADS + kv_head) * HEAD_DIM + dimension]);
     }
-    output[index] = sum;
+    output[index] = scalar_store<T>(sum);
 }
 
-static __global__ void add_residual(const float *input, const float *residual,
-                                    float *output, size_t elements)
+template<typename T>
+static __global__ void add_residual(const T *input, const T *residual,
+                                    T *output, size_t elements)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (index < elements) {
-        output[index] = input[index] + residual[index];
+        output[index] = scalar_store<T>(scalar_float(input[index]) + scalar_float(residual[index]));
     }
 }
 
 /* Form the gated MLP intermediate: SiLU(gate) * up, element by element. */
-static __global__ void silu_gate(const float *gate, const float *up, float *output,
+template<typename T>
+static __global__ void silu_gate(const T *gate, const T *up, T *output,
                                 size_t elements)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (index < elements) {
-        float activated = gate[index] / (1.0f + expf(-gate[index]));
-        output[index] = activated * up[index];
+        float value = scalar_float(gate[index]);
+        float activated = value / (1.0f + expf(-value));
+        output[index] = scalar_store<T>(activated * scalar_float(up[index]));
     }
 }
 
@@ -197,17 +209,19 @@ static unsigned int grid(size_t elements)
     return (unsigned int)((elements + CUDA_THREADS_PER_BLOCK - 1) / CUDA_THREADS_PER_BLOCK);
 }
 
-static __global__ void check_finite(const float *values, size_t elements, int *invalid)
+template<typename T>
+static __global__ void check_finite(const T *values, size_t elements, int *invalid)
 {
     size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (index < elements && !isfinite(values[index])) {
+    if (index < elements && !isfinite(scalar_float(values[index]))) {
         atomicExch(invalid, 1);
     }
 }
 
 /* Reduce non-finite detection on the GPU, then inspect one host flag so errors
    identify the first bad stage rather than returning NaN/Inf as valid output. */
-static bool finite_activation(const float *values, size_t elements, int *device_invalid,
+template<typename T>
+static bool finite_activation(const T *values, size_t elements, int *device_invalid,
                               const char *name, char *error)
 {
     if (!cuda_step(cudaMemset(device_invalid, 0, sizeof(int)), "reset finite check", error)) {
@@ -232,11 +246,12 @@ static bool finite_activation(const float *values, size_t elements, int *device_
 /* Execute one layer on rows [first, first + rows), using existing prefix KV.
    Borrow all device buffers; append rotated K/raw V and write staged activations.
    Attention and gated MLP each add a residual; callers manage logical lengths. */
-static bool decoder_span(float *const *device_weights, float *const *stages,
-                         float *key_cache, float *value_cache, int *positions,
+template<typename T>
+static bool decoder_span(T *const *device_weights, T *const *stages,
+                         T *key_cache, T *value_cache, int *positions,
                          float *scores, int *invalid, int first, int rows, int capacity, char *error)
 {
-    float *span[BLOCK_STAGE_COUNT];
+    T *span[BLOCK_STAGE_COUNT];
     for (int stage = 0; stage < BLOCK_STAGE_COUNT; ++stage) {
         span[stage] = stages[stage] + (size_t)first * block_stage_width((BlockStage)stage);
     }
@@ -287,7 +302,7 @@ static bool decoder_span(float *const *device_weights, float *const *stages,
     profiling_end();
     FINISH_TENSOR(BLOCK_ROTATED_KEY);
 
-    size_t cache_bytes = (size_t)rows * KV_HEADS * HEAD_DIM * sizeof(float);
+    size_t cache_bytes = (size_t)rows * KV_HEADS * HEAD_DIM * sizeof(T);
     size_t cache_offset = (size_t)first * KV_HEADS * HEAD_DIM;
     if (key_cache != stages[BLOCK_ROTATED_KEY] &&
         !cuda_step(cudaMemcpy(key_cache + cache_offset, span[BLOCK_ROTATED_KEY], cache_bytes,
@@ -475,17 +490,58 @@ cleanup:
     return success;
 }
 
+template<typename T>
+static __global__ void export_rows(const T *source, float *destination, size_t pitch,
+                                   int width, size_t elements)
+{
+    size_t index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (index < elements) {
+        destination[index] = scalar_float(source[(index / width) * pitch + index % width]);
+    }
+}
+
+template<typename T>
+static bool copy_host_rows(float *destination, size_t destination_pitch, const T *source,
+                            size_t source_pitch, int width, int rows, float *scratch, char *error)
+{
+    if constexpr (sizeof(T) == sizeof(float)) {
+        return cuda_step(cudaMemcpy2D(destination, destination_pitch * sizeof(float),
+                                      source, source_pitch * sizeof(T), (size_t)width * sizeof(float),
+                                      rows, cudaMemcpyDeviceToHost), "copy FP32 rows", error);
+    } else {
+        /* Reuse the vocabulary scratch instead of allocating an FP32 shadow cache. */
+        const int row_limit = MODEL_VOCABULARY_SIZE / width;
+        for (int first = 0; first < rows;) {
+            int count = rows - first < row_limit ? rows - first : row_limit;
+            size_t elements = (size_t)count * width;
+            profiling_begin("kernel:export_fp32");
+            export_rows<<<grid(elements), CUDA_THREADS_PER_BLOCK>>>(
+                source + (size_t)first * source_pitch, scratch, source_pitch, width, elements);
+            profiling_end();
+            if (!cuda_step(cudaGetLastError(), "BF16 export launch", error) ||
+                !cuda_step(cudaMemcpy2D(destination + (size_t)first * destination_pitch,
+                                        destination_pitch * sizeof(float), scratch,
+                                        (size_t)width * sizeof(float), (size_t)width * sizeof(float),
+                                        count, cudaMemcpyDeviceToHost), "copy BF16-expanded rows", error)) {
+                return false;
+            }
+            first += count;
+        }
+        return true;
+    }
+}
+
 /* Copy only requested sequence rows within the current span to host trace slots,
    retaining output_indices order even when evaluation advances one row at a time. */
-static bool trace_rows(float *destination, const float *source, const LogitsRequest *request,
-                       int first, int rows, char *error)
+template<typename T>
+static bool trace_rows(float *destination, const T *source, const LogitsRequest *request,
+                       int first, int rows, float *scratch, char *error)
 {
     for (int output = 0; output < request->output_count; ++output) {
         int index = request->output_indices[output];
         if (index >= first && index < first + rows &&
-            !cuda_step(cudaMemcpy(destination + (size_t)output * HIDDEN,
-                                  source + (size_t)index * HIDDEN, HIDDEN * sizeof(float),
-                                  cudaMemcpyDeviceToHost), "copy selected trace row", error)) {
+            !copy_host_rows(destination + (size_t)output * HIDDEN, HIDDEN,
+                            source + (size_t)index * HIDDEN, HIDDEN, HIDDEN, 1, scratch, error)) {
             return false;
         }
     }
@@ -512,13 +568,14 @@ struct GpuDecoder {
     int length;
     int reused_prefix;
     bool failed;
-    float *embedding;
-    float *final_norm;
-    float *layer_weights[MODEL_LAYER_COUNT][BLOCK_WEIGHT_COUNT];
-    float *keys[MODEL_LAYER_COUNT];
-    float *values[MODEL_LAYER_COUNT];
+    bool bf16;
+    void *embedding;
+    void *final_norm;
+    void *layer_weights[MODEL_LAYER_COUNT][BLOCK_WEIGHT_COUNT];
+    void *keys[MODEL_LAYER_COUNT];
+    void *values[MODEL_LAYER_COUNT];
     int cache_lengths[MODEL_LAYER_COUNT];
-    float *stages[BLOCK_STAGE_COUNT];
+    void *stages[BLOCK_STAGE_COUNT];
     float *scores;
     float *logits;
     int *ids;
@@ -555,19 +612,20 @@ extern "C" bool gpu_decoder_close(GpuDecoder *decoder, char *error)
     return success;
 }
 
-static bool upload_tensor(float **destination, const float *source, size_t bytes,
-                          const char *name, const uint64_t *shape, char *error)
+static bool upload_tensor(void **destination, const void *source, size_t bytes,
+                          const char *name, const uint64_t *shape, bool bf16, char *error)
 {
-    profiling_tensor_loaded(name, shape[1] == 0 ? 1 : 2, shape);
-    cudaError_t allocated = cudaMalloc((void **)destination, bytes);
+    const char *dtype = bf16 ? "BF16" : "FP32";
+    profiling_tensor_loaded(name, shape[1] == 0 ? 1 : 2, shape, dtype);
+    cudaError_t allocated = cudaMalloc(destination, bytes);
     if (!cuda_step(allocated, "allocate tensor GPU weights", error)) {
         engine_etw_tensor_allocation_failed(name, bytes, (int)allocated);
         profiling_end();
         return false;
     }
-    profiling_tensor_gpu("allocated", name, bytes, true);
+    profiling_tensor_gpu("allocated", name, bytes, true, dtype);
     engine_etw_tensor_allocated(name, bytes);
-    profiling_tensor_gpu("copy", name, bytes, false);
+    profiling_tensor_gpu("copy", name, bytes, false, dtype);
     engine_etw_tensor_copy_begin(name, bytes);
     cudaError_t copied = cudaMemcpy(*destination, source, bytes, cudaMemcpyHostToDevice);
     engine_etw_tensor_copy_end(name, bytes, (int)copied);
@@ -578,15 +636,19 @@ static bool upload_tensor(float **destination, const float *source, size_t bytes
 
 /* Upload the embedding/final norm and one host layer at a time, retaining all
    device weights. Allocate fixed-capacity caches/scratch; unwind partial loads. */
-extern "C" bool gpu_decoder_open(Model *model, int capacity, GpuDecoder **output, char *error)
+template<typename T>
+static bool open_decoder(Model *model, int capacity, GpuDecoder **output, char *error)
 {
-    float *host_weights = NULL;
+    constexpr bool bf16 = sizeof(T) == BF16_ELEMENT_BYTES;
+    void *host_weights = NULL;
     BlockWeights host_layer = {0};
     bool success = false;
     int device_count = 0;
+    cudaDeviceProp properties = {};
     char cleanup_error[MODEL_ERROR_CAPACITY];
     const uint64_t embedding_shape[] = {VOCABULARY, HIDDEN};
     const uint64_t norm_shape[] = {HIDDEN, 0};
+    engine_etw_set_precision(bf16);
     engine_etw_load_begin(capacity, model_weights_path(model), model_weights_native_path(model));
     *output = NULL;
     if (capacity < 1 || capacity > MODEL_POSITION_LIMIT) {
@@ -601,6 +663,7 @@ extern "C" bool gpu_decoder_open(Model *model, int capacity, GpuDecoder **output
         return false;
     }
     decoder->capacity = capacity;
+    decoder->bf16 = bf16;
     decoder->host_positions = (int *)malloc((size_t)capacity * sizeof(int));
     decoder->host_tokens = (int *)malloc((size_t)capacity * sizeof(int));
     if (decoder->host_positions == NULL || decoder->host_tokens == NULL) {
@@ -620,30 +683,37 @@ extern "C" bool gpu_decoder_open(Model *model, int capacity, GpuDecoder **output
         goto cleanup;
     }
     CUDA_STEP(cudaSetDevice(0));
-    if (!model_load_embedding_weights(model, &host_weights, error)) { goto cleanup; }
-    if (!upload_tensor(&decoder->embedding, host_weights, (size_t)VOCABULARY * HIDDEN * sizeof(float),
-                       "model.embed_tokens.weight", embedding_shape, error)) { goto cleanup; }
+    if (bf16) {
+        CUDA_STEP(cudaGetDeviceProperties(&properties, 0));
+        if (properties.major < 8) {
+            snprintf(error, MODEL_ERROR_CAPACITY, "BF16 requires an NVIDIA Ampere or newer GPU.");
+            goto cleanup;
+        }
+    }
+    if (!model_load_embedding_weights(model, bf16, &host_weights, error)) { goto cleanup; }
+    if (!upload_tensor(&decoder->embedding, host_weights, (size_t)VOCABULARY * HIDDEN * sizeof(T),
+                       "model.embed_tokens.weight", embedding_shape, bf16, error)) { goto cleanup; }
     free(host_weights);
     host_weights = NULL;
-    if (!model_load_final_norm(model, &host_weights, error)) { goto cleanup; }
-    if (!upload_tensor(&decoder->final_norm, host_weights, HIDDEN * sizeof(float),
-                       "model.norm.weight", norm_shape, error)) { goto cleanup; }
+    if (!model_load_final_norm(model, bf16, &host_weights, error)) { goto cleanup; }
+    if (!upload_tensor(&decoder->final_norm, host_weights, HIDDEN * sizeof(T),
+                       "model.norm.weight", norm_shape, bf16, error)) { goto cleanup; }
     free(host_weights);
     host_weights = NULL;
     for (int layer = 0; layer < MODEL_LAYER_COUNT; ++layer) {
-        if (!model_load_layer_weights(model, layer, &host_layer, error)) { goto cleanup; }
+        if (!model_load_layer_weights(model, layer, bf16, &host_layer, error)) { goto cleanup; }
         for (int weight = 0; weight < BLOCK_WEIGHT_COUNT; ++weight) {
-            size_t bytes = host_layer.elements[weight] * sizeof(float);
+            size_t bytes = host_layer.elements[weight] * sizeof(T);
             if (!upload_tensor(&decoder->layer_weights[layer][weight], host_layer.values[weight], bytes,
-                               host_layer.names[weight], host_layer.shapes[weight], error)) { goto cleanup; }
+                               host_layer.names[weight], host_layer.shapes[weight], bf16, error)) { goto cleanup; }
         }
         model_free_block_weights(&host_layer);
-        size_t cache_bytes = (size_t)capacity * KV_HEADS * HEAD_DIM * sizeof(float);
+        size_t cache_bytes = (size_t)capacity * KV_HEADS * HEAD_DIM * sizeof(T);
         CUDA_STEP(cudaMalloc((void **)&decoder->keys[layer], cache_bytes));
         CUDA_STEP(cudaMalloc((void **)&decoder->values[layer], cache_bytes));
     }
     for (int stage = 0; stage < BLOCK_STAGE_COUNT; ++stage) {
-        size_t bytes = (size_t)capacity * block_stage_width((BlockStage)stage) * sizeof(float);
+        size_t bytes = (size_t)capacity * block_stage_width((BlockStage)stage) * sizeof(T);
         CUDA_STEP(cudaMalloc((void **)&decoder->stages[stage], bytes));
     }
     CUDA_STEP(cudaMalloc((void **)&decoder->scores, (size_t)capacity * QUERY_HEADS * capacity * sizeof(float)));
@@ -663,12 +733,19 @@ cleanup:
     return success;
 }
 
-static bool project_row(GpuDecoder *decoder, int index, float *logits, char *error)
+extern "C" bool gpu_decoder_open(Model *model, int capacity, bool bf16, GpuDecoder **output, char *error)
+{
+    return bf16 ? open_decoder<__nv_bfloat16>(model, capacity, output, error)
+                : open_decoder<float>(model, capacity, output, error);
+}
+
+template<typename T>
+static bool project_row_typed(GpuDecoder *decoder, int index, float *logits, char *error)
 {
     profiling_begin("kernel:linear_projection");
     linear_projection<<<grid(VOCABULARY), CUDA_THREADS_PER_BLOCK>>>(
-        decoder->stages[BLOCK_NORMALIZED_INPUT] + (size_t)index * HIDDEN,
-        decoder->embedding, decoder->logits, HIDDEN, VOCABULARY, VOCABULARY);
+        static_cast<const T *>(decoder->stages[BLOCK_NORMALIZED_INPUT]) + (size_t)index * HIDDEN,
+        static_cast<const T *>(decoder->embedding), decoder->logits, HIDDEN, VOCABULARY, VOCABULARY);
     profiling_end();
     return finish_stage("tied vocabulary projection", error) &&
         finite_activation(decoder->logits, VOCABULARY, decoder->invalid, "logits", error) &&
@@ -676,11 +753,30 @@ static bool project_row(GpuDecoder *decoder, int index, float *logits, char *err
                              cudaMemcpyDeviceToHost), "copy vocabulary logits", error);
 }
 
+static bool project_row(GpuDecoder *decoder, int index, float *logits, char *error)
+{
+    return decoder->bf16 ? project_row_typed<__nv_bfloat16>(decoder, index, logits, error)
+                         : project_row_typed<float>(decoder, index, logits, error);
+}
+
+static bool copy_hidden_row(GpuDecoder *decoder, int index, float *hidden, char *error)
+{
+    size_t offset = (size_t)index * HIDDEN;
+    return decoder->bf16
+        ? copy_host_rows(hidden, HIDDEN,
+                         static_cast<const __nv_bfloat16 *>(decoder->stages[BLOCK_NORMALIZED_INPUT]) + offset,
+                         HIDDEN, HIDDEN, 1, decoder->logits, error)
+        : copy_host_rows(hidden, HIDDEN,
+                         static_cast<const float *>(decoder->stages[BLOCK_NORMALIZED_INPUT]) + offset,
+                         HIDDEN, HIDDEN, 1, decoder->logits, error);
+}
+
 /* Evaluate new host IDs through embeddings, every layer, and tied projection.
    Retain selected diagnostic rows, or observe all new rows in one host buffer.
    Commit length after success;
    execution failures leave the decoder poisoned rather than rolling KV back. */
-static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *host_positions,
+template<typename T>
+static bool append_span_typed(GpuDecoder *decoder, const int *token_ids, const int *host_positions,
                         int rows, const LogitsRequest *request, LogitsResult *result,
                         GpuLogitsObserver observer, void *context, char *error)
 {
@@ -704,13 +800,23 @@ static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *ho
                          cudaMemcpyHostToDevice));
     {
         size_t offset = (size_t)first * HIDDEN;
-        float **stages = decoder->stages;
-        if (!gpu_embeddings_device(decoder->embedding, decoder->ids + first, rows,
-                                   stages[BLOCK_EMBEDDING] + offset, error)) {
+        T *stages[BLOCK_STAGE_COUNT];
+        for (int stage = 0; stage < BLOCK_STAGE_COUNT; ++stage) {
+            stages[stage] = static_cast<T *>(decoder->stages[stage]);
+        }
+        bool embedded;
+        if constexpr (sizeof(T) == BF16_ELEMENT_BYTES) {
+            embedded = gpu_embeddings_device_bf16(decoder->embedding, decoder->ids + first, rows,
+                                                  stages[BLOCK_EMBEDDING] + offset, error);
+        } else {
+            embedded = gpu_embeddings_device(static_cast<const T *>(decoder->embedding), decoder->ids + first,
+                                              rows, stages[BLOCK_EMBEDDING] + offset, error);
+        }
+        if (!embedded) {
             return false;
         }
         if (request->sequence.trace &&
-            !trace_rows(result->embeddings, stages[BLOCK_EMBEDDING], request, first, rows, error)) {
+            !trace_rows(result->embeddings, stages[BLOCK_EMBEDDING], request, first, rows, decoder->logits, error)) {
             return false;
         }
         for (int layer = 0; layer < MODEL_LAYER_COUNT; ++layer) {
@@ -721,10 +827,14 @@ static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *ho
             }
             if (layer > 0) {
                 CUDA_STEP(cudaMemcpy(stages[BLOCK_EMBEDDING] + offset, stages[BLOCK_OUTPUT] + offset,
-                                     (size_t)rows * HIDDEN * sizeof(float), cudaMemcpyDeviceToDevice));
+                                     (size_t)rows * HIDDEN * sizeof(T), cudaMemcpyDeviceToDevice));
             }
-            if (!decoder_span(decoder->layer_weights[layer], stages, decoder->keys[layer],
-                              decoder->values[layer], decoder->positions, decoder->scores,
+            T *weights[BLOCK_WEIGHT_COUNT];
+            for (int weight = 0; weight < BLOCK_WEIGHT_COUNT; ++weight) {
+                weights[weight] = static_cast<T *>(decoder->layer_weights[layer][weight]);
+            }
+            if (!decoder_span(weights, stages, static_cast<T *>(decoder->keys[layer]),
+                              static_cast<T *>(decoder->values[layer]), decoder->positions, decoder->scores,
                               decoder->invalid, first, rows, decoder->capacity, error)) {
                 char detail[MODEL_ERROR_CAPACITY];
                 memcpy(detail, error, sizeof(detail));
@@ -733,13 +843,15 @@ static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *ho
             }
             decoder->cache_lengths[layer] += rows;
             if (request->sequence.trace &&
-                !trace_rows(result->layer_outputs[layer], stages[BLOCK_OUTPUT], request, first, rows, error)) {
+                !trace_rows(result->layer_outputs[layer], stages[BLOCK_OUTPUT], request, first, rows,
+                            decoder->logits, error)) {
                 return false;
             }
         }
-        float *normalized = stages[BLOCK_NORMALIZED_INPUT];
+        T *normalized = stages[BLOCK_NORMALIZED_INPUT];
         profiling_begin("kernel:rms_norm");
-        rms_norm<<<grid(rows), CUDA_THREADS_PER_BLOCK>>>(stages[BLOCK_OUTPUT] + offset, decoder->final_norm,
+        rms_norm<<<grid(rows), CUDA_THREADS_PER_BLOCK>>>(stages[BLOCK_OUTPUT] + offset,
+                                      static_cast<const T *>(decoder->final_norm),
                                       normalized + offset, HIDDEN, rows);
         profiling_end();
         if (!finish_stage("final RMSNorm", error) ||
@@ -748,7 +860,7 @@ static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *ho
             return false;
         }
         if (request->sequence.trace &&
-            !trace_rows(result->final_normalized, normalized, request, first, rows, error)) {
+            !trace_rows(result->final_normalized, normalized, request, first, rows, decoder->logits, error)) {
             return false;
         }
         int outputs = observer == NULL ? request->output_count : rows;
@@ -766,6 +878,17 @@ static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *ho
     engine_etw_cache_append(first, token_ids, rows);
 #undef CUDA_STEP
     return true;
+}
+
+static bool append_span(GpuDecoder *decoder, const int *token_ids, const int *host_positions,
+                        int rows, const LogitsRequest *request, LogitsResult *result,
+                        GpuLogitsObserver observer, void *context, char *error)
+{
+    return decoder->bf16
+        ? append_span_typed<__nv_bfloat16>(decoder, token_ids, host_positions, rows, request, result,
+                                         observer, context, error)
+        : append_span_typed<float>(decoder, token_ids, host_positions, rows, request, result,
+                                   observer, context, error);
 }
 
 extern "C" bool gpu_decoder_reset(GpuDecoder *decoder, char *error)
@@ -864,8 +987,7 @@ extern "C" bool gpu_decoder_prefill_hidden(GpuDecoder *decoder, const int *token
     if (reused < count) {
         return gpu_decoder_append_hidden(decoder, tokens + reused, count - reused, hidden, error);
     }
-    if (!cuda_step(cudaMemcpy(hidden, decoder->stages[BLOCK_NORMALIZED_INPUT] + (size_t)(count - 1) * HIDDEN,
-                              HIDDEN * sizeof(float), cudaMemcpyDeviceToHost), "copy cached final hidden state", error)) {
+    if (!copy_hidden_row(decoder, count - 1, hidden, error)) {
         decoder->failed = true;
         return false;
     }
@@ -899,6 +1021,30 @@ extern "C" bool gpu_decoder_append_observed(GpuDecoder *decoder, const int *toke
                        observer, context, error);
 }
 
+template<typename T>
+static bool copy_cache_rows(GpuDecoder *decoder, const KvCacheSelection *selection,
+                            int first, int count, float *keys, float *values, char *error)
+{
+    size_t source_pitch = (size_t)KV_HEADS * HEAD_DIM;
+    size_t destination_pitch = (size_t)selection->layer_count * selection->head_count * HEAD_DIM;
+    for (int layer = 0; layer < selection->layer_count; ++layer) {
+        int id = selection->layers[layer];
+        for (int head = 0; head < selection->head_count; ++head) {
+            size_t source = ((size_t)first * KV_HEADS + selection->heads[head]) * HEAD_DIM;
+            size_t destination = ((size_t)layer * selection->head_count + head) * HEAD_DIM;
+            if (!copy_host_rows(keys + destination, destination_pitch,
+                                static_cast<const T *>(decoder->keys[id]) + source, source_pitch,
+                                HEAD_DIM, count, decoder->logits, error) ||
+                !copy_host_rows(values + destination, destination_pitch,
+                                static_cast<const T *>(decoder->values[id]) + source, source_pitch,
+                                HEAD_DIM, count, decoder->logits, error)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 extern "C" bool gpu_decoder_copy_kv(GpuDecoder *decoder, const KvCacheSelection *selection,
                                     int first, int count, float *keys, float *values, char *error)
 {
@@ -922,31 +1068,16 @@ extern "C" bool gpu_decoder_copy_kv(GpuDecoder *decoder, const KvCacheSelection 
             return false;
         }
     }
-    size_t source_pitch = (size_t)KV_HEADS * HEAD_DIM * sizeof(float);
-    size_t destination_pitch = (size_t)selection->layer_count * selection->head_count * HEAD_DIM * sizeof(float);
     if (!cuda_step(cudaSetDevice(0), "select KV export device", error)) {
         decoder->failed = true;
         return false;
     }
-    for (int layer = 0; layer < selection->layer_count; ++layer) {
-        int id = selection->layers[layer];
-        for (int head = 0; head < selection->head_count; ++head) {
-            size_t source = ((size_t)first * KV_HEADS + selection->heads[head]) * HEAD_DIM;
-            size_t destination = ((size_t)layer * selection->head_count + head) * HEAD_DIM;
-            /* Strided rows preserve requested axis order without a GPU gather
-               kernel, a second cache, or reading uninitialized capacity. */
-            if (!cuda_step(cudaMemcpy2D(keys + destination, destination_pitch,
-                                       decoder->keys[id] + source, source_pitch,
-                                       HEAD_DIM * sizeof(float), count, cudaMemcpyDeviceToHost),
-                           "copy initialized K rows", error) ||
-                !cuda_step(cudaMemcpy2D(values + destination, destination_pitch,
-                                       decoder->values[id] + source, source_pitch,
-                                       HEAD_DIM * sizeof(float), count, cudaMemcpyDeviceToHost),
-                           "copy initialized V rows", error)) {
-                decoder->failed = true;
-                return false;
-            }
-        }
+    bool copied = decoder->bf16
+        ? copy_cache_rows<__nv_bfloat16>(decoder, selection, first, count, keys, values, error)
+        : copy_cache_rows<float>(decoder, selection, first, count, keys, values, error);
+    if (!copied) {
+        decoder->failed = true;
+        return false;
     }
     return true;
 }
@@ -969,9 +1100,7 @@ extern "C" bool gpu_decoder_append_hidden(GpuDecoder *decoder, const int *token_
                      NULL, NULL, error)) {
         return false;
     }
-    if (!cuda_step(cudaMemcpy(last_hidden,
-                              decoder->stages[BLOCK_NORMALIZED_INPUT] + (size_t)(decoder->length - 1) * HIDDEN,
-                              HIDDEN * sizeof(float), cudaMemcpyDeviceToHost), "copy final hidden state", error)) {
+    if (!copy_hidden_row(decoder, decoder->length - 1, last_hidden, error)) {
         decoder->failed = true;
         return false;
     }
@@ -1012,7 +1141,7 @@ extern "C" bool gpu_model_logits(Model *model, const LogitsRequest *request,
         snprintf(error, MODEL_ERROR_CAPACITY, "Cannot allocate full-model result."); \
         goto cleanup; \
     }
-    if (!gpu_decoder_open(model, count, &decoder, error)) { goto cleanup; }
+    if (!gpu_decoder_open(model, count, false, &decoder, error)) { goto cleanup; }
     HOST_VALUES(result->logits, (size_t)outputs * VOCABULARY);
     if (request->sequence.trace) {
         HOST_VALUES(result->embeddings, (size_t)outputs * HIDDEN);

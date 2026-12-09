@@ -118,6 +118,7 @@
     <ClInclude Include="block.h" />
     <ClInclude Include="chat.h" />
     <ClInclude Include="constants.h" />
+    <ClInclude Include="cuda_precision.cuh" />
     <ClInclude Include="embedding.h" />
     <ClInclude Include="etw.h" />
     <ClInclude Include="cache_trace.h" />

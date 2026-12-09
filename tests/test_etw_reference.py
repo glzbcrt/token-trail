@@ -44,7 +44,7 @@ def call_end(source, start):
 
 def functions(source):
     return list(re.finditer(
-        r"^(?:static\s+)?(?:inline\s+)?[\w*]+\s+(\w+)\s*\([^;{}]*\)\s*\{",
+        r'^(?:extern\s+"C"\s+)?(?:static\s+)?(?:inline\s+)?[\w*]+\s+(\w+)\s*\([^;{}]*\)\s*\{',
         source, re.MULTILINE,
     ))
 

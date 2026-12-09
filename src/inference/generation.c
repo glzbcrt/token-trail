@@ -562,7 +562,7 @@ bool generation_run(Model *model, Tokenizer *tokenizer, const GenerationRequest 
     char cleanup_error[MODEL_ERROR_CAPACITY];
     memset(result, 0, sizeof(*result));
     profiling_begin("model.load");
-    bool success = gpu_decoder_open(model, request->prompt_count + request->max_tokens, &decoder, error);
+    bool success = gpu_decoder_open(model, request->prompt_count + request->max_tokens, false, &decoder, error);
     if (!success) { profiling_mark("model.load.failed"); }
     profiling_end();
     const bool generation_started = success;

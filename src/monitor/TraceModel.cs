@@ -44,11 +44,43 @@ public sealed class TokenStep(int index)
             .Replace("\t", "\\t") + (text.Truncated ? " [truncated]" : "");
     }
 
-    public IEnumerable<CandidateRow> Rows => Candidates.Values.OrderBy(e => e.Integer("Rank"))
-        .Select(e => new CandidateRow(e.Integer("Rank"), e.Integer("TokenId"),
-            TokenText(e.Integer("TokenId")), Bytes(e.Integer("TokenId")), e.Number("RawLogit"),
-            e.Number("RawProbability"), e.Flag("SamplerApplied") ? e.Number("SamplingProbability") : null,
-            e.Flag("Selected")));
+    public IEnumerable<CandidateRow> Rows
+    {
+        get
+        {
+            double? cumulative = 0;
+            int nextRank = 1;
+            foreach (var candidate in Candidates.Values.OrderBy(e => e.Integer("Rank")))
+            {
+                var rank = candidate.Integer("Rank");
+                var id = candidate.Integer("TokenId");
+                var probability = candidate.Flag("SamplerApplied") ? candidate.Number("SamplingProbability") : null;
+                double? start = null, end = null;
+                if (rank == nextRank && probability is >= 0 and <= 1 && cumulative is double previous)
+                {
+                    start = previous;
+                    end = previous + probability.Value;
+                    nextRank++;
+                }
+                cumulative = end;
+                yield return new(rank, id, TokenText(id), Bytes(id), candidate.Number("RawLogit"),
+                    candidate.Number("RawProbability"), probability, candidate.Flag("Selected"), start, end);
+            }
+        }
+    }
+
+    public string RandomDrawDetails
+    {
+        get
+        {
+            if (Sampling is not { } sampling || sampling.Get("RandomDraw").Length == 0)
+                return "Random draw (u): not captured.";
+            if (!sampling.Flag("RandomDraw")) return "Random draw (u): not used.";
+            return sampling.Number("UniformDraw") is double uniform && double.IsFinite(uniform) && uniform is >= 0 and < 1
+                ? $"Random draw (u): {DecimalDisplayConverter.Format(uniform, CultureInfo.InvariantCulture)}"
+                : "Random draw (u): not captured.";
+        }
+    }
 
     public string Bytes(int? id) => id is not null && Text.TryGetValue(id.Value, out var text)
         ? Convert.ToHexString(text.Bytes) : "";
@@ -120,7 +152,11 @@ public sealed record DetailField(string Label, string Value);
 public sealed record DetailSection(string Title, IReadOnlyList<DetailField> Fields);
 
 public sealed record CandidateRow(int? Rank, int? TokenId, string Text, string Bytes,
-    double? Logit, double? RawProbability, double? SamplingProbability, bool Selected);
+    double? Logit, double? RawProbability, double? SamplingProbability, bool Selected,
+    double? RangeStart, double? RangeEnd)
+{
+    public double? Cdf => RangeEnd;
+}
 
 public sealed class RequestTrace(Guid activity, int processId, DateTime first)
 {

@@ -23,6 +23,15 @@ TRACELOGGING_DEFINE_PROVIDER(
         TraceLoggingKeyword(0x4), TraceLoggingLevel(WINEVENT_LEVEL_VERBOSE), __VA_ARGS__)
 
 static bool registered;
+static const char *execution_dtype = "FP32";
+static size_t execution_scalar_bytes = sizeof(float);
+
+void engine_etw_set_precision(bool bf16)
+{
+    execution_dtype = bf16 ? "BF16" : "FP32";
+    execution_scalar_bytes = bf16 ? BF16_ELEMENT_BYTES : sizeof(float);
+}
+
 static __declspec(thread) GUID request_activity;
 static __declspec(thread) bool requesting;
 static __declspec(thread) LARGE_INTEGER request_started;
@@ -68,7 +77,7 @@ static double elapsed_ms(LARGE_INTEGER started)
 static uint64_t cache_bytes(int tokens)
 {
     return (uint64_t)tokens * MODEL_LAYER_COUNT * MODEL_KV_HEAD_COUNT *
-        MODEL_HEAD_DIMENSION * 2 * sizeof(float);
+        MODEL_HEAD_DIMENSION * 2 * execution_scalar_bytes;
 }
 
 void engine_etw_initialize(void)
@@ -165,7 +174,7 @@ void engine_etw_load_begin(int capacity, const char *weights_path, const char *w
         TraceLoggingString(MODEL_ID, "Model"),
         TraceLoggingString(MODEL_REVISION, "Revision"),
         TraceLoggingInt32(capacity, "CacheCapacity"),
-        TraceLoggingString("FP32", "ExecutionDtype"),
+        TraceLoggingString(execution_dtype, "ExecutionDtype"),
         TraceLoggingUtf8String(weights_path, "WeightsPath"),
         TraceLoggingUtf8String(weights_native_path, "WeightsNativePath"));
 }
@@ -189,9 +198,9 @@ void engine_etw_tensor_read_begin(const char *name, int rank, const uint64_t *sh
         TraceLoggingUInt64(shape[0], "Dimension0"),
         TraceLoggingUInt64(rank == 2 ? shape[1] : 0, "Dimension1"),
         TraceLoggingString("BF16", "SourceDtype"),
-        TraceLoggingString("FP32", "DestinationDtype"),
+        TraceLoggingString(execution_dtype, "DestinationDtype"),
         TraceLoggingUInt64((uint64_t)elements * BF16_ELEMENT_BYTES, "SourceBytes"),
-        TraceLoggingUInt64((uint64_t)elements * sizeof(float), "DestinationBytes"));
+        TraceLoggingUInt64((uint64_t)elements * execution_scalar_bytes, "DestinationBytes"));
 }
 
 void engine_etw_tensor_read_end(const char *name, bool success, const char *error)
@@ -209,7 +218,7 @@ void engine_etw_tensor_allocated(const char *name, size_t bytes)
     allocated_weight_bytes += bytes;
     LOAD_EVENT("TensorGpuAllocated",
         TraceLoggingString(name, "TensorName"),
-        TraceLoggingString("FP32", "Dtype"),
+        TraceLoggingString(execution_dtype, "Dtype"),
         TraceLoggingUInt64((uint64_t)bytes, "Bytes"));
 }
 
@@ -228,7 +237,7 @@ void engine_etw_tensor_copy_begin(const char *name, size_t bytes)
     LOAD_EVENT("TensorCopyStart",
         TraceLoggingString(name, "TensorName"),
         TraceLoggingString("HtoD", "Direction"),
-        TraceLoggingString("FP32", "Dtype"),
+        TraceLoggingString(execution_dtype, "Dtype"),
         TraceLoggingUInt64((uint64_t)bytes, "Bytes"));
 }
 
@@ -264,7 +273,7 @@ void engine_etw_generation_begin(int prompt_tokens, int max_tokens, int max_reas
     GENERATION_EVENT("GenerationStart", TraceLoggingOpcode(WINEVENT_OPCODE_START),
         TraceLoggingString(MODEL_ID, "Model"),
         TraceLoggingString(MODEL_REVISION, "Revision"),
-        TraceLoggingString("FP32", "ExecutionDtype"),
+        TraceLoggingString(execution_dtype, "ExecutionDtype"),
         TraceLoggingInt32(prompt_tokens, "PromptTokens"),
         TraceLoggingInt32(max_tokens, "MaxTokens"),
         TraceLoggingInt32(max_reasoning_tokens, "MaxReasoningTokens"),
@@ -498,7 +507,7 @@ void engine_etw_head_begin(bool embedding, size_t input_bytes, int input_tokens,
         TraceLoggingString(embedding ? "last_token_l2" : "linear_demo", "HeadName"),
         TraceLoggingString(MODEL_ID, "Model"),
         TraceLoggingString(MODEL_REVISION, "Revision"),
-        TraceLoggingString("FP32", "ExecutionDtype"),
+        TraceLoggingString(execution_dtype, "ExecutionDtype"),
         TraceLoggingString("FP64", "OutputDtype"),
         TraceLoggingUInt64((uint64_t)input_bytes, "InputBytes"),
         TraceLoggingInt32(input_tokens, "InputTokens"),
@@ -687,7 +696,7 @@ void engine_etw_cache_append(int first, const int *tokens, int count)
             TraceLoggingInt32(first, "CacheTokensBefore"),
             TraceLoggingInt32(first + count, "CacheTokensAfter"),
             TraceLoggingInt32(MODEL_LAYER_COUNT, "Layers"),
-            TraceLoggingString("FP32", "Dtype"),
+            TraceLoggingString(execution_dtype, "Dtype"),
             TraceLoggingUInt64(cache_bytes(1), "EntryBytes"));
     }
     for (int index = 0; index < count; ++index) {

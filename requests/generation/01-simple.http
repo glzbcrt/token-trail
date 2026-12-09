@@ -11,5 +11,6 @@ Content-Type: application/json
     , "max_tokens": 20
     , "enable_thinking": true
     , "max_reasoning_tokens": 50
-    , "seed": 8
+    // , "seed": 8
+    , "temperature": 1.5
 }

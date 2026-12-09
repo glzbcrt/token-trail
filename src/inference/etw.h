@@ -15,6 +15,8 @@ extern "C" {
    engine work; shut down only after every worker has stopped emitting events. */
 void engine_etw_initialize(void);
 void engine_etw_shutdown(void);
+/* Set the process-wide execution storage format before loading or starting workers. */
+void engine_etw_set_precision(bool bf16);
 
 /* Begin returns ownership so protocol-error callbacks cannot close an outer
    request. Durations cover handler execution, not transport delivery. */

@@ -1,6 +1,7 @@
 #include "embedding.h"
 #include "model.h"
 #include "profiling.h"
+#include "cuda_precision.cuh"
 
 #include <cuda_runtime.h>
 #include <stdio.h>
@@ -8,8 +9,9 @@
 
 /* Gather row-major embedding scalars directly: one thread per output element,
    with repeated token IDs deliberately preserving order and repeated rows. */
-static __global__ void lookup_embeddings(const float *weights, const int *token_ids,
-                                         float *rows, size_t hidden_size, size_t output_elements)
+template<typename T>
+static __global__ void lookup_embeddings(const T *weights, const int *token_ids,
+                                         T *rows, size_t hidden_size, size_t output_elements)
 {
     size_t output_index = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (output_index < output_elements) {
@@ -28,8 +30,9 @@ static bool cuda_step(cudaError_t status, const char *operation, char *error)
     return true;
 }
 
-extern "C" bool gpu_embeddings_device(const float *weights, const int *token_ids, int token_count,
-                                      float *rows, char *error)
+template<typename T>
+static bool embeddings_device(const T *weights, const int *token_ids, int token_count,
+                               T *rows, char *error)
 {
     size_t elements = (size_t)token_count * MODEL_HIDDEN_SIZE;
     profiling_begin("kernel:lookup_embeddings");
@@ -39,6 +42,19 @@ extern "C" bool gpu_embeddings_device(const float *weights, const int *token_ids
     profiling_end();
     return cuda_step(cudaGetLastError(), "embedding lookup launch", error) &&
         cuda_step(cudaDeviceSynchronize(), "embedding lookup execution", error);
+}
+
+extern "C" bool gpu_embeddings_device(const float *weights, const int *token_ids, int token_count,
+                                      float *rows, char *error)
+{
+    return embeddings_device(weights, token_ids, token_count, rows, error);
+}
+
+extern "C" bool gpu_embeddings_device_bf16(const void *weights, const int *token_ids, int token_count,
+                                           void *rows, char *error)
+{
+    return embeddings_device(static_cast<const __nv_bfloat16 *>(weights), token_ids, token_count,
+                             static_cast<__nv_bfloat16 *>(rows), error);
 }
 
 extern "C" bool gpu_embeddings(const float *weights, int vocabulary_size, int hidden_size,

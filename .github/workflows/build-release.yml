@@ -103,21 +103,22 @@ jobs:
             -p:DebugType=embedded
           if ($LASTEXITCODE -ne 0) { throw 'Model Monitor publish failed.' }
 
-      - name: Package Windows ZIP
+      - name: Prepare Windows package
         id: package
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "build-$env:GITHUB_RUN_NUMBER" }
           $archive = .\tools\package_release.ps1 -Version $version `
             -VisualStudioPath $env:VS_INSTALLATION -CudaPath $env:CUDA_PATH
-          "archive=$archive" >> $env:GITHUB_OUTPUT
+          $directory = Join-Path $env:RUNNER_TEMP 'token-trail-win-x64'
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory -Force
+          "directory=$directory" >> $env:GITHUB_OUTPUT
 
       - name: Upload Windows package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: token-trail-win-x64
-          path: ${{ steps.package.outputs.archive }}
+          path: ${{ steps.package.outputs.directory }}
           if-no-files-found: error
-          compression-level: 0
 
   release:
     name: Publish GitHub release
@@ -140,9 +141,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $archives = @(Get-ChildItem .\release -Filter '*.zip' -File)
-          if ($archives.Count -ne 1) { throw 'Expected exactly one release ZIP.' }
-          $archive = $archives[0].FullName
+          $package = Join-Path $PWD "release\token-trail-$env:RELEASE_TAG-win-x64"
+          $archive = "$package.zip"
+          Compress-Archive -LiteralPath $package -DestinationPath $archive -CompressionLevel Optimal -Force
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:RELEASE_TAG $archive --clobber

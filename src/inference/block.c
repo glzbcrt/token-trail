@@ -33,12 +33,12 @@ int block_stage_width(BlockStage stage)
 bool block_run(Model *model, const BlockRequest *request, BlockResult *result, char *error)
 {
     memset(result, 0, sizeof(*result));
-    float *embedding_weights = NULL;
+    void *embedding_weights = NULL;
     float *embeddings = NULL;
     BlockWeights block_weights = {0};
     bool success = model_load_block_weights(model, &block_weights, error);
     if (success) {
-        success = model_load_embedding_weights(model, &embedding_weights, error);
+        success = model_load_embedding_weights(model, false, &embedding_weights, error);
     }
     if (success) {
         success = gpu_embeddings(embedding_weights, MODEL_VOCABULARY_SIZE, MODEL_HIDDEN_SIZE, request->token_ids,

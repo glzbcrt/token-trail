@@ -18,6 +18,8 @@ bool gpu_embeddings(const float *weights, int vocabulary_size, int hidden_size,
    is MODEL_HIDDEN_SIZE, and the caller has validated IDs against its table. */
 bool gpu_embeddings_device(const float *weights, const int *token_ids, int token_count,
                            float *rows, char *error);
+bool gpu_embeddings_device_bf16(const void *weights, const int *token_ids, int token_count,
+                                void *rows, char *error);
 
 #ifdef __cplusplus
 }

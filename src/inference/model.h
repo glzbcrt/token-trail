@@ -33,11 +33,11 @@ typedef enum {
     BLOCK_WEIGHT_COUNT
 } BlockWeight;
 
-/* Owned FP32 host tensors for one decoder layer, indexed by BlockWeight.
+/* Owned FP32 or native BF16 host tensors for one decoder layer, indexed by BlockWeight.
    Each elements entry is a scalar count, not a byte count. Names and shapes are
    borrowed from Model until model_close; shape[1]=0 denotes a rank-one tensor. */
 typedef struct {
-    float *values[BLOCK_WEIGHT_COUNT];
+    void *values[BLOCK_WEIGHT_COUNT];
     size_t elements[BLOCK_WEIGHT_COUNT];
     const char *names[BLOCK_WEIGHT_COUNT];
     const uint64_t *shapes[BLOCK_WEIGHT_COUNT];
@@ -56,17 +56,17 @@ const ModelInfo *model_info(const Model *model);
 const char *model_weights_path(const Model *model);
 /* Borrow the opened file's native device path, or NULL if unavailable. */
 const char *model_weights_native_path(const Model *model);
-/* Expand the BF16 input embedding to an owned [vocabulary, hidden] FP32 host
-   table. This same table supplies the tied output projection. */
-bool model_load_embedding_weights(Model *model, float **weights, char *error);
+/* Load an owned [vocabulary, hidden] host table: retain native BF16 when bf16
+   is true, otherwise expand exactly to FP32. Also used for the tied LM head. */
+bool model_load_embedding_weights(Model *model, bool bf16, void **weights, char *error);
 /* Decoder layer 0 only. The caller releases all returned FP32 tensors with
    model_free_block_weights; partial loads are cleaned up before failure. */
 bool model_load_block_weights(Model *model, BlockWeights *weights, char *error);
-/* Expand one selected layer; release the owned arrays with model_free_block_weights.
+/* Load one selected layer in the requested storage precision; release with model_free_block_weights.
    Loading one layer at a time bounds temporary host memory during GPU upload. */
-bool model_load_layer_weights(Model *model, int layer, BlockWeights *weights, char *error);
-/* Return the owned hidden-width FP32 vector applied after the last decoder layer. */
-bool model_load_final_norm(Model *model, float **weights, char *error);
+bool model_load_layer_weights(Model *model, int layer, bool bf16, BlockWeights *weights, char *error);
+/* Return the owned hidden-width final norm vector in the requested storage precision. */
+bool model_load_final_norm(Model *model, bool bf16, void **weights, char *error);
 void model_free_block_weights(BlockWeights *weights);
 /* Close the file and release metadata; previously returned host arrays are separate. */
 void model_close(Model *model);

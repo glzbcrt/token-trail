@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ETW_ENABLED = False
+BF16_ENABLED = False
 
 
 @contextlib.contextmanager
@@ -70,11 +71,13 @@ def etw_events(directory, include_correlation=False):
 
 
 @contextlib.contextmanager
-def running_server(output=None, context_size=None, process_ids=None):
+def running_server(output=None, context_size=None, process_ids=None, bf16=None):
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
         command = [str(SERVER), "--model-dir", str(MODEL_DIRECTORY), "--port", "0"]
         if context_size is not None:
             command.extend(["--context-size", str(context_size)])
+        if (BF16_ENABLED if bf16 is None else bf16):
+            command.append("--bf16")
         process = subprocess.Popen(
             command,
             stdout=subprocess.PIPE, stderr=errors, text=True, encoding="utf-8",
@@ -148,6 +151,30 @@ def start_chat(port, request, path="/v1/chat/completions"):
 
 
 class ServerArgumentsTests(unittest.TestCase):
+    def test_bf16_flag_is_optional_standalone_and_order_independent(self):
+        with tempfile.TemporaryDirectory(prefix="token-trail-empty-model-") as directory:
+            for arguments in (
+                ["--bf16", "--model-dir", directory],
+                ["--model-dir", directory, "--bf16"],
+                ["--port", "0", "--bf16", "--context-size", "128", "--model-dir", directory],
+            ):
+                with self.subTest(arguments=arguments):
+                    process = subprocess.run([str(SERVER), *arguments], capture_output=True, text=True, timeout=15)
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertNotIn("Invalid server arguments", process.stderr)
+                    self.assertIn("Execution precision: BF16 storage, FP32 accumulation/softmax/logits.", process.stdout)
+            for arguments in (
+                ["--bf16", "--bf16"], ["--bf16", "true"],
+                ["--context-size", "--bf16"], ["--port", "--bf16"],
+            ):
+                with self.subTest(arguments=arguments):
+                    process = subprocess.run(
+                        [str(SERVER), "--model-dir", directory, *arguments],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertIn("Invalid server arguments", process.stderr)
+
     def test_context_size_arguments_are_validated_before_loading(self):
         with tempfile.TemporaryDirectory(prefix="token-trail-empty-model-") as directory:
             for arguments in (
@@ -173,6 +200,72 @@ class ServerArgumentsTests(unittest.TestCase):
                     self.assertNotEqual(process.returncode, 0)
                     self.assertNotIn("Invalid server arguments", process.stderr)
                     self.assertIn(f"Context size: {capacity} tokens", process.stdout)
+
+
+class MixedPrecisionTests(unittest.TestCase):
+    def test_bf16_preserves_close_logits_and_embeddings_with_native_cache_storage(self):
+        results = []
+        texts = ["Reply with only the word OK.", "The capital of France is", "Explain why the sky is blue."]
+        for bf16 in (False, True):
+            with running_server(context_size=128, bf16=bf16) as port:
+                def post(path, body):
+                    status, report = http_request(port, "POST", path, json.dumps(body))
+                    self.assertEqual(status, 200, report)
+                    return report
+
+                vectors, logits = [], []
+                for text in texts:
+                    embedding = post("/v1/embeddings", {"input": text})
+                    vectors.append(embedding["data"][0]["embedding"])
+                    request = {"messages": [{"role": "user", "content": text}],
+                               "max_tokens": 3, "temperature": 0, "seed": 7}
+                    report = post("/v1/chat/logits", request)
+                    logits.append({entry["token_id"]: entry["logit_raw_value"]
+                                   for entry in report["response"]["tokens"][0]["logits"]})
+                cache = post("/v1/chat/kv-cache", {
+                    **request, "inspection": {"layers": [27, 0], "kv_heads": [7, 0]},
+                })["cache"]
+                self.assertEqual(cache["dtype"], "FP32")
+                values = [value for snapshot in cache["snapshots"]
+                          for kind in ("keys", "values") for value in snapshot[kind]]
+                self.assertTrue(all(math.isfinite(value) for value in values))
+                native_bf16 = [struct.unpack("<I", struct.pack("<f", value))[0] & 0xFFFF == 0
+                               for value in values]
+                self.assertEqual(all(native_bf16), bf16)
+                if bf16:
+                    self.assertTrue(any(struct.unpack("<I", struct.pack("<f", value))[0] & 0xFFFF
+                                        for row in logits for value in row.values()),
+                                    "Vocabulary logits must retain FP32 precision.")
+                results.append((vectors, logits))
+        for index, text in enumerate(texts):
+            with self.subTest(text=text):
+                first, second = results[0][0][index], results[1][0][index]
+                self.assertGreater(math.fsum(a * b for a, b in zip(first, second)), 0.99)
+                first, second = results[0][1][index], results[1][1][index]
+                common = first.keys() & second.keys()
+                self.assertGreaterEqual(len(common), 15)
+                self.assertLess(max(abs(first[token] - second[token]) for token in common), 1.0)
+
+    def test_bf16_chunked_cache_export_preserves_selected_axis_order(self):
+        with running_server(context_size=1536, bf16=True) as port:
+            request = {"messages": [{"role": "user", "content": " hi" * 1200}],
+                       "max_tokens": 1, "temperature": 0, "seed": 7,
+                       "inspection": {"layers": [27, 0], "kv_heads": [7, 0], "capture": "prefill"}}
+            status, multiple = http_request(port, "POST", "/v1/chat/kv-cache", json.dumps(request))
+            self.assertEqual(status, 200, multiple)
+            request["inspection"] = {"layers": [0], "kv_heads": [0], "capture": "prefill"}
+            status, single = http_request(port, "POST", "/v1/chat/kv-cache", json.dumps(request))
+            self.assertEqual(status, 200, single)
+            packed, = multiple["cache"]["snapshots"]
+            selected, = single["cache"]["snapshots"]
+            self.assertGreater(packed["token_count"], 151936 // 128)
+            self.assertEqual(packed["token_count"], selected["token_count"])
+            for kind in ("keys", "values"):
+                expected = [value for token in range(packed["token_count"])
+                            for value in packed[kind][(token * 4 + 3) * 128:(token * 4 + 4) * 128]]
+                self.assertEqual(selected[kind], expected)
+                self.assertTrue(all(math.isfinite(value) for value in selected[kind]))
+                self.assertTrue(any(value != 0 for value in selected[kind][-128:]))
 
 
 class ContextSizeTests(unittest.TestCase):
@@ -449,6 +542,7 @@ class EtwTests(unittest.TestCase):
                   if name in ("GenerationStart", "TextHeadStart")]
         self.assertEqual(len(starts), 3)
         for request_index, (activity, start) in enumerate(starts):
+            self.assertEqual(start["ExecutionDtype"], "BF16" if BF16_ENABLED else "FP32")
             grouped = [(name, fields) for event_activity, name, fields in events if event_activity == activity]
             entries = [fields for name, fields in grouped if name == "KvCacheEntryAdded"]
             uses = [fields for name, fields in grouped if name == "KvCacheUsed"]
@@ -467,7 +561,9 @@ class EtwTests(unittest.TestCase):
                 self.assertEqual(entry["TokenId"], use["QueryTokenId"])
                 self.assertEqual(entry["_RelatedActivityID"], start["_RelatedActivityID"])
                 self.assertEqual(entry["Origin"], "prompt" if position < prompt_count else "generated")
-                self.assertEqual(int(entry["EntryBytes"]), 229376)
+                entry_bytes = 114688 if BF16_ENABLED else 229376
+                self.assertEqual(entry["Dtype"], "BF16" if BF16_ENABLED else "FP32")
+                self.assertEqual(int(entry["EntryBytes"]), entry_bytes)
                 self.assertEqual(int(entry["Layers"]), 28)
                 self.assertEqual(int(use["TokenCount"]), position + 1)
                 self.assertEqual(int(use["PromptTokenCount"]), min(position + 1, prompt_count))
@@ -475,7 +571,7 @@ class EtwTests(unittest.TestCase):
                 self.assertEqual(int(use["ReusedPrefixTokens"]), reused if position < prompt_count else position)
                 self.assertEqual(int(use["ReusedPromptTokens"]), reused if position < prompt_count else prompt_count)
                 self.assertEqual(int(use["CrossRequestReusedTokens"]), reused)
-                self.assertEqual(int(use["VisibleKvBytes"]), (position + 1) * 229376)
+                self.assertEqual(int(use["VisibleKvBytes"]), (position + 1) * entry_bytes)
                 self.assertEqual(use["CrossRequestReuse"], "true" if reused else "false")
             added = {int(entry["Position"]): entry for entry in entries}
             def token_bytes(name):
@@ -1518,8 +1614,10 @@ if __name__ == "__main__":
     parser.add_argument("--server", type=Path, default=ROOT / "out" / "x64" / "Release" / "token-trail.exe")
     parser.add_argument("--model-dir", type=Path, default=ROOT / "models" / "Qwen3-0.6B")
     parser.add_argument("--etw", action="store_true", help="Also collect and check real ETW events.")
+    parser.add_argument("--bf16", action="store_true", help="Run HTTP regression tests with BF16 inference.")
     options, remaining = parser.parse_known_args()
     SERVER = options.server.resolve()
     MODEL_DIRECTORY = options.model_dir.resolve()
     ETW_ENABLED = options.etw
+    BF16_ENABLED = options.bf16
     unittest.main(argv=[sys.argv[0], *remaining])

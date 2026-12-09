@@ -1,9 +1,36 @@
 using System.IO;
+using System.Globalization;
 
 namespace TokenTrail.ModelMonitor.Tests;
 
 public class TraceTests
 {
+    [Theory]
+    [InlineData(0.0, "0.0")]
+    [InlineData(1.0, "1.0")]
+    [InlineData(0.125, "0.125")]
+    [InlineData(0.90770957177528444, "0.9077")]
+    [InlineData(0.968582497887389, "0.96858")]
+    [InlineData(31.433012, "31.43301")]
+    [InlineData(28.004036, "28.00403")]
+    [InlineData(-28.004036, "-28.00403")]
+    [InlineData(0.12345999, "0.12345")]
+    [InlineData(0.000001, "0.0")]
+    [InlineData(-0.000001, "0.0")]
+    public void DecimalColumnsTruncateToAtMostFivePlacesWithoutRounding(double probability, string expected)
+    {
+        var converter = new DecimalDisplayConverter();
+        Assert.Equal(expected, converter.Convert(probability, typeof(string), null!, CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void ProbabilityFormattingPreservesMissingValuesAndUsesTheDisplayCulture()
+    {
+        var converter = new DecimalDisplayConverter();
+        Assert.Null(converter.Convert(null!, typeof(string), null!, CultureInfo.InvariantCulture));
+        Assert.Equal("1,0", converter.Convert(1.0, typeof(string), null!, CultureInfo.GetCultureInfo("de-DE")));
+    }
+
     [Theory]
     [InlineData(0UL, "0 B (0 bytes)")]
     [InlineData(999UL, "999 B (999 bytes)")]
@@ -114,6 +141,119 @@ public class TraceTests
         Assert.True(token.IsNonTopSelection);
         store.Add(Event("SamplingStop", generation, fields: [("OutputIndex", "0"), ("SelectedTokenId", "1")]));
         Assert.False(token.IsNonTopSelection);
+    }
+
+    private static TraceRecord Candidate(int rank, string? probability, bool applied = true) =>
+        Event("TokenCandidate", Guid.Empty, fields:
+            [("Rank", $"{rank}"), ("TokenId", $"{rank}"), ("RawProbability", "0.001"),
+             ("SamplingProbability", probability ?? ""), ("SamplerApplied", $"{applied}")]);
+
+    [Fact]
+    public void CandidateIntervalsUseSamplingProbabilitiesInRawRankOrderWithoutRenormalizing()
+    {
+        var token = new TokenStep(0);
+        foreach (var rank in new[] { 4, 2, 1, 3 })
+            token.Candidates[rank] = Candidate(rank, rank switch { 1 => "0.25", 2 => "0.125", 3 => "0", _ => "0.0625" });
+        var rows = token.Rows.ToArray();
+        Assert.Equal(new int?[] { 1, 2, 3, 4 }, rows.Select(row => row.Rank));
+        Assert.Equal(new double?[] { 0, 0.25, 0.375, 0.375 }, rows.Select(row => row.RangeStart));
+        Assert.Equal(new double?[] { 0.25, 0.375, 0.375, 0.4375 }, rows.Select(row => row.RangeEnd));
+        Assert.Equal(rows.Select(row => row.RangeEnd), rows.Select(row => row.Cdf));
+        Assert.All(rows, row => Assert.Equal(0.001, row.RawProbability));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingRankOrProbabilityDoesNotInventLaterIntervalsAndRecoversOnArrival(bool missingRank)
+    {
+        var token = new TokenStep(0);
+        token.Candidates[1] = Candidate(1, "0.25");
+        if (!missingRank) token.Candidates[2] = Candidate(2, null);
+        token.Candidates[3] = Candidate(3, "0.125");
+        Assert.Equal(0.25, token.Rows.First().Cdf);
+        var incomplete = token.Rows.Last();
+        Assert.Equal(0.125, incomplete.SamplingProbability);
+        Assert.Null(incomplete.Cdf);
+        Assert.Null(incomplete.RangeStart);
+        Assert.Null(incomplete.RangeEnd);
+        token.Candidates[2] = Candidate(2, "0.125");
+        Assert.Equal(0.375, token.Rows.Last().RangeStart);
+        Assert.Equal(0.5, token.Rows.Last().Cdf);
+    }
+
+    [Theory]
+    [InlineData("-0.1")]
+    [InlineData("1.1")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    public void InvalidProbabilitiesLeaveIntervalsUnavailable(string probability)
+    {
+        var token = new TokenStep(0);
+        token.Candidates[1] = Candidate(1, probability);
+        token.Candidates[2] = Candidate(2, "0.125");
+        Assert.All(token.Rows, row =>
+        {
+            Assert.Null(row.Cdf);
+            Assert.Null(row.RangeStart);
+            Assert.Null(row.RangeEnd);
+        });
+    }
+
+    [Fact]
+    public void GreedyAndForcedSelectionsDistinguishDistributionFromRandomDraw()
+    {
+        var token = new TokenStep(0)
+        {
+            Sampling = Event("SamplingStop", Guid.Empty, fields: [("RandomDraw", "False"), ("UniformDraw", "0")])
+        };
+        token.Candidates[1] = Candidate(1, "1");
+        token.Candidates[2] = Candidate(2, "0");
+        Assert.Equal(0, token.Rows.First().RangeStart);
+        Assert.Equal(1, token.Rows.First().Cdf);
+        Assert.Equal(1, token.Rows.Last().RangeStart);
+        Assert.Equal(1, token.Rows.Last().RangeEnd);
+        Assert.Equal("Random draw (u): not used.", token.RandomDrawDetails);
+        token.Candidates[1] = Candidate(1, "0", applied: false);
+        token.Candidates[2] = Candidate(2, "0", applied: false);
+        Assert.All(token.Rows, row =>
+        {
+            Assert.Null(row.SamplingProbability);
+            Assert.Null(row.Cdf);
+            Assert.Null(row.RangeStart);
+            Assert.Null(row.RangeEnd);
+        });
+    }
+
+    [Fact]
+    public void RandomDrawLabelUsesCapturedUniformIncludingZeroAndNeverInventsMissingDraws()
+    {
+        var token = new TokenStep(0);
+        Assert.Equal("Random draw (u): not captured.", token.RandomDrawDetails);
+        token.Sampling = Event("SamplingStop", Guid.Empty, fields: [("RandomDraw", "True"), ("UniformDraw", "0.625")]);
+        Assert.Equal("Random draw (u): 0.625", token.RandomDrawDetails);
+        token.Sampling = Event("SamplingStop", Guid.Empty, fields: [("RandomDraw", "True"), ("UniformDraw", "0")]);
+        Assert.Equal("Random draw (u): 0.0", token.RandomDrawDetails);
+        token.Sampling = Event("SamplingStop", Guid.Empty, fields: [("UniformDraw", "0")]);
+        Assert.Equal("Random draw (u): not captured.", token.RandomDrawDetails);
+        token.Sampling = Event("SamplingStop", Guid.Empty, fields: [("RandomDraw", "True")]);
+        Assert.Equal("Random draw (u): not captured.", token.RandomDrawDetails);
+    }
+
+    [Theory]
+    [InlineData("0.52659268191340969", "0.52659")]
+    [InlineData("0.9999999999999999", "0.99999")]
+    [InlineData("0.0000001", "0.0")]
+    public void RandomDrawLabelTruncatesWithoutChangingRecordedPrecision(string uniform, string expected)
+    {
+        var token = new TokenStep(0)
+        {
+            Sampling = Event("SamplingStop", Guid.Empty, fields: [("RandomDraw", "True"), ("UniformDraw", uniform)])
+        };
+        Assert.Equal($"Random draw (u): {expected}", token.RandomDrawDetails);
+        Assert.Equal(uniform, token.Sampling.Get("UniformDraw"));
+        Assert.Equal(uniform, Assert.Single(token.DetailSections.Single(section => section.Title == "Randomness")
+            .Fields, field => field.Label == "Uniform").Value);
     }
 
     [Fact]

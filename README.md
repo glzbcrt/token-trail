@@ -124,6 +124,36 @@ msbuild .\token-trail.sln /restore /m /p:Configuration=Release /p:Platform=x64
 .\out\x64\Release\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080
 ```
 
+**FP32 remains the default.** Add `--bf16` at startup to select mixed BF16
+inference for every endpoint:
+
+```powershell
+.\out\x64\Release\token-trail.exe --model-dir .\models\Qwen3-0.6B --bf16 --port 8080
+```
+
+| Data or computation | Default | With `--bf16` |
+| --- | --- | --- |
+| Resident weights, activation buffers and KV cache | FP32 | BF16 |
+| CUDA dot-product accumulation, normalization and nonlinear arithmetic | FP32 | FP32 |
+| Attention scores, softmax and final vocabulary logits | FP32 | FP32 |
+| HTTP hidden-state and KV diagnostics | FP32 | Expanded to FP32 |
+
+BF16 mode retains the checkpoint's original two-byte weights rather than
+expanding whole host tensors to FP32. Dedicated CUDA template specializations
+round activation outputs to BF16; arithmetic and reductions use FP32 registers.
+HTTP responses keep their existing formats, including `dtype: "FP32"` for
+exported KV values. ETW storage types/byte counts and NVTX upload labels reflect
+the selected mode.
+
+At the default 2,048-token capacity, explicit GPU allocations are approximately
+**3.13 GiB in FP32 versus 1.69 GiB in BF16**, excluding CUDA/driver overhead.
+The attention-score workspace remains FP32, so total memory is not halved.
+BF16 requires Ampere-or-newer hardware; the supplied build still targets compute
+capability **8.6 or newer**. These educational scalar kernels do not use Tensor
+Cores, and lower memory use does not guarantee faster execution. BF16 rounding
+can change logits, probabilities and generated tokens, even with the same seed.
+There is no automatic precision fallback.
+
 The total prompt-plus-output capacity defaults to **2,048 tokens**. Set it at
 startup with `--context-size`, independently of the per-request `max_tokens`:
 
@@ -177,8 +207,9 @@ to `main`, pull requests, version tags, and manual runs. It uses Visual Studio
 tests run before packaging. The desktop-focus-dependent WPF navigation test
 and model/GPU inference tests remain local checks, not release-runner checks.
 
-Every successful run uploads a `token-trail-win-x64` workflow artifact containing
-one ZIP. Pushing a version tag, for example `v0.1.0`, also creates a GitHub Release
+Every successful run uploads the unpacked package as the `token-trail-win-x64`
+workflow artifact, so downloading it produces one ZIP with no nested archive.
+Pushing a version tag, for example `v0.1.0`, also creates a GitHub Release
 and attaches `token-trail-v0.1.0-win-x64.zip`. Tags containing a hyphen, such as
 `v0.1.0-rc.1`, create prereleases. Re-running a tag build replaces its ZIP asset.
 
@@ -284,6 +315,11 @@ Select a request for its events/properties in the left-hand request inspector. S
 decode event to inspect that output index below; clicking a token selects its
 sampling event. The right-hand token selection panel shows the raw top 20, selected-token details
 (even outside that top 20), seed, sampling policy, and actual PRNG transitions.
+Candidate columns include the sampling CDF and each token's inclusive-start,
+exclusive-end probability interval. These use filtered sampling probabilities
+without renormalizing the displayed top 20; missing earlier ranks leave later
+intervals unavailable. The actual uniform random draw appears below the selected
+token's details, or reports that no draw was used/captured.
 The panel 02 event filter always lists all supported event types in component
 submenus, even before capture or when the selected request contains none of
 them. Additional event types observed anywhere in the capture appear under

@@ -1,9 +1,13 @@
 <Window x:Class="TokenTrail.ModelMonitor.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:TokenTrail.ModelMonitor"
         Title="Token Trail - Model Monitor" Icon="Assets/model-monitor.ico"
         Width="1450" Height="1050" MinWidth="1080" MinHeight="800"
         Style="{StaticResource {x:Type Window}}" UseLayoutRounding="True" WindowState="Maximized">
+  <Window.Resources>
+    <local:DecimalDisplayConverter x:Key="DecimalDisplay"/>
+  </Window.Resources>
   <DockPanel Margin="20">
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
       <StackPanel x:Name="CaptureToolbar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -248,6 +252,11 @@
               <ColumnDefinition Width="12"/>
               <ColumnDefinition Width="5*"/>
             </Grid.ColumnDefinitions>
+          <Grid>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
           <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
                   BorderThickness="1" CornerRadius="7">
             <RichTextBox x:Name="SelectionDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
@@ -257,11 +266,16 @@
               <FlowDocument PagePadding="10" FontFamily="Segoe UI" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
             </RichTextBox>
           </Border>
+          <TextBlock Grid.Row="1" x:Name="RandomDrawLabel" Text="Random draw (u): no token selected."
+                     Margin="0,8,0,0" Padding="8,10" TextWrapping="Wrap" FontSize="24" FontWeight="SemiBold"
+                     AutomationProperties.Name="Random draw used for token selection"
+                     ToolTip="Actual recorded uniform draw u in [0, 1), not the seed. Greedy and forced selections do not use a random draw."/>
+          </Grid>
           <GridSplitter Grid.Column="1" Width="12" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns"/>
           <DockPanel Grid.Column="2">
-          <TextBlock DockPanel.Dock="Top" Text="RAW TOP 20  /  Not the full sampling distribution. The selected token can be outside this list."
+          <TextBlock DockPanel.Dock="Top" Text="RAW TOP 20  /  CDF and [start, end) ranges use filtered sampling probabilities in raw-rank order, not a renormalized top 20. Missing earlier ranks make later ranges unavailable. The selected token can be outside this list."
                      Margin="0,0,0,8" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
-          <DataGrid x:Name="CandidatesGrid">
+          <DataGrid x:Name="CandidatesGrid" FrozenColumnCount="2">
             <DataGrid.RowStyle>
               <Style TargetType="DataGridRow">
                 <Style.Triggers>
@@ -273,14 +287,17 @@
               </Style>
             </DataGrid.RowStyle>
             <DataGrid.Columns>
+              <DataGridTextColumn Header="Token ID" Binding="{Binding TokenId}" Width="80"/>
+              <DataGridTextColumn Header="Text (UTF-8 preview)" Binding="{Binding Text}" Width="160" MinWidth="120"/>
               <DataGridCheckBoxColumn Header="Selected" Binding="{Binding Selected}" Width="70"/>
               <DataGridTextColumn Header="Rank" Binding="{Binding Rank}" Width="50"/>
-              <DataGridTextColumn Header="Token ID" Binding="{Binding TokenId}" Width="80"/>
-              <DataGridTextColumn Header="Text (UTF-8 preview)" Binding="{Binding Text}" Width="*"/>
-              <DataGridTextColumn Header="Exact bytes (hex)" Binding="{Binding Bytes}" Width="*"/>
-              <DataGridTextColumn Header="Raw logit" Binding="{Binding Logit}" Width="130"/>
-              <DataGridTextColumn Header="Raw probability" Binding="{Binding RawProbability}" Width="150"/>
-              <DataGridTextColumn Header="Sampling probability" Binding="{Binding SamplingProbability, TargetNullValue='not captured / not applied'}" Width="170"/>
+              <DataGridTextColumn Header="Raw logit" Binding="{Binding Logit, Converter={StaticResource DecimalDisplay}}" Width="110"/>
+              <DataGridTextColumn Header="Raw probability" Binding="{Binding RawProbability, Converter={StaticResource DecimalDisplay}}" Width="130"/>
+              <DataGridTextColumn Header="Sampling probability" Binding="{Binding SamplingProbability, Converter={StaticResource DecimalDisplay}, TargetNullValue='not captured / not applied'}" Width="160"/>
+              <DataGridTextColumn Header="CDF" Binding="{Binding Cdf, Converter={StaticResource DecimalDisplay}, TargetNullValue='unavailable'}" Width="100"/>
+              <DataGridTextColumn Header="Range start (inclusive)" Binding="{Binding RangeStart, Converter={StaticResource DecimalDisplay}, TargetNullValue='unavailable'}" Width="180"/>
+              <DataGridTextColumn Header="Range end (exclusive)" Binding="{Binding RangeEnd, Converter={StaticResource DecimalDisplay}, TargetNullValue='unavailable'}" Width="180"/>
+              <DataGridTextColumn Header="Exact bytes (hex)" Binding="{Binding Bytes}" Width="160"/>
             </DataGrid.Columns>
           </DataGrid>
           </DockPanel>

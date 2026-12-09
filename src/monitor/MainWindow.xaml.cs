@@ -507,6 +507,7 @@ public partial class MainWindow : Window
     {
         var token = TokensList.SelectedItem as TokenStep;
         CandidatesGrid.ItemsSource = token?.Rows.ToArray();
+        RandomDrawLabel.Text = token?.RandomDrawDetails ?? "Random draw (u): no token selected.";
         var text = token?.SelectionDetails ?? "Select a token. Enable token diagnostics for logits and sampler details.";
         if (text == displayedTokenDetails) return;
         displayedTokenDetails = text;

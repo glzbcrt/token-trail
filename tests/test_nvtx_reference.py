@@ -42,8 +42,8 @@ def annotations():
                 labels = helper_labels[helper]
             elif helper == "profiling_tensor_gpu":
                 operation = strings(call)[0]
-                before, after = gpu_template.replace("%s", operation, 1).rsplit("%s", 1)
-                labels = [before + ("direction=HtoD," if operation == "copy" else "") + after]
+                direction = "direction=HtoD," if operation == "copy" else ""
+                labels = [gpu_template.replace("%s", operation, 1).replace("%sdtype=", direction + "dtype=")]
             elif helper in ("profiling_begin", "profiling_mark"):
                 labels = strings(call)
                 if not labels:

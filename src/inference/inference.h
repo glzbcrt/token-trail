@@ -50,9 +50,11 @@ bool gpu_model_logits(Model *model, const LogitsRequest *request, LogitsResult *
 void logits_result_free(LogitsResult *result);
 
 /* Upload all weights and allocate per-layer caches/workspaces on one GPU.
+   BF16 selects two-byte weights, activations and KV; accumulation, attention
+   scores/softmax and logits stay FP32. Host outputs are always expanded FP32.
    Capacity is fixed at open, at most MODEL_POSITION_LIMIT; the caller must close
    the returned decoder and serialize its use. */
-bool gpu_decoder_open(Model *model, int capacity, GpuDecoder **decoder, char *error);
+bool gpu_decoder_open(Model *model, int capacity, bool bf16, GpuDecoder **decoder, char *error);
 /* Start a request using the longest identical token prefix of resident history.
    Discard the unmatched tail logically and compute only the missing suffix.
    A complete hit projects the retained final normalized row; observers still

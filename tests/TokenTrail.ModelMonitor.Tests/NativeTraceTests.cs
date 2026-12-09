@@ -441,6 +441,7 @@ public class NativeTraceTests
                     logo.TranslatePoint(new Point(logo.ActualWidth, 0), window).X);
                 CheckCaptureToolbar(window);
                 CheckGlobalEventFilter(window);
+                CheckTokenSamplingWindow(window);
                 var prepareHelp = typeof(MainWindow).GetMethod("PrepareHelpPage",
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
                 var helpPath = Assert.IsType<string>(prepareHelp.Invoke(null, null));
@@ -728,6 +729,78 @@ public class NativeTraceTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return result.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private static void CheckTokenSamplingWindow(MainWindow window)
+    {
+        var binding = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var input = new TraceInput();
+        typeof(MainWindow).GetMethod("Begin", binding)!.Invoke(window, [input]);
+        var store = (TraceStore)typeof(MainWindow).GetField("store", binding)!.GetValue(window)!;
+        var activity = Guid.NewGuid();
+        void Add(string name, params (string Key, string Value)[] fields) =>
+            store.Add(new(DateTime.UtcNow, 1, Environment.ProcessId, 1, activity, Guid.Empty, name,
+                fields.ToDictionary(field => field.Key, field => field.Value)));
+        Add("HttpRequestStart", ("Method", "POST"), ("Path", "/v1/chat/completions"));
+        Add("SamplingStop", ("OutputIndex", "0"), ("SelectedTokenId", "2"), ("SamplerApplied", "True"),
+            ("Success", "True"), ("RandomDraw", "True"), ("UniformDraw", "0.52659268191340969"));
+        foreach (var (rank, probability) in new[] { (3, "0.125"), (1, "0.5"), (2, "0.25") })
+            Add("TokenCandidate", ("OutputIndex", "0"), ("TokenId", $"{rank}"), ("Rank", $"{rank}"),
+                ("SamplerApplied", "True"), ("SamplingProbability", probability), ("Selected", $"{rank == 2}"),
+                ("RawLogit", "28.004036"), ("RawProbability", "0.031401560883714"));
+        Add("TokenText", ("OutputIndex", "0"), ("TokenId", "2"), ("Bytes", "20776F726C64"), ("Selected", "True"));
+        Add("SamplingStop", ("OutputIndex", "1"), ("SelectedTokenId", "1"), ("SamplerApplied", "True"),
+            ("Success", "True"), ("RandomDraw", "False"), ("UniformDraw", "0"));
+        Add("TokenCandidate", ("OutputIndex", "1"), ("TokenId", "1"), ("Rank", "1"),
+            ("SamplerApplied", "True"), ("SamplingProbability", "1"), ("Selected", "True"));
+        Add("TokenCandidate", ("OutputIndex", "1"), ("TokenId", "2"), ("Rank", "2"),
+            ("SamplerApplied", "True"), ("SamplingProbability", "0"), ("Selected", "False"));
+        typeof(MainWindow).GetMethod("RefreshViews", binding)!.Invoke(window, null);
+        ((DataGrid)window.FindName("RequestsGrid")).SelectedIndex = 0;
+        var tokens = (ListBox)window.FindName("TokensList");
+        tokens.SelectedIndex = 0;
+        Pump();
+        var grid = (DataGrid)window.FindName("CandidatesGrid");
+        Assert.Equal(2, grid.FrozenColumnCount);
+        Assert.Equal(new[] { "Token ID", "Text (UTF-8 preview)" }, grid.Columns.Take(2).Select(column => column.Header));
+        var label = (TextBlock)window.FindName("RandomDrawLabel");
+        Assert.Equal("Random draw (u): 0.52659", label.Text);
+        Assert.True(label.IsVisible);
+        Assert.True(label.FontSize >= 24);
+        Assert.True(label.ActualHeight >= 48);
+        var detailsBorder = (Border)((RichTextBox)window.FindName("SelectionDetails")).Parent;
+        Assert.True(label.TranslatePoint(new Point(), window).Y >=
+            detailsBorder.TranslatePoint(new Point(0, detailsBorder.ActualHeight), window).Y);
+        var row = Assert.IsType<CandidateRow>(grid.Items[1]);
+        Assert.Equal(0.5, row.RangeStart);
+        Assert.Equal(0.75, row.RangeEnd);
+        void CheckCells(CandidateRow candidate, params (string Header, string Text)[] expected)
+        {
+            foreach (var (header, text) in expected)
+            {
+                var column = Assert.Single(grid.Columns, column => Equals(column.Header, header));
+                grid.ScrollIntoView(candidate, column);
+                Pump();
+                Assert.Equal(text, Assert.IsType<TextBlock>(column.GetCellContent(candidate)).Text);
+            }
+        }
+        CheckCells(row, ("Sampling probability", "0.25"), ("CDF", "0.75"),
+            ("Range start (inclusive)", "0.5"), ("Range end (exclusive)", "0.75"),
+            ("Raw logit", "28.00403"), ("Raw probability", "0.0314"), ("Text (UTF-8 preview)", " world"));
+        var textColumn = grid.Columns[1];
+        Assert.True(textColumn.ActualWidth >= 120);
+        Assert.True(textColumn.GetCellContent(row).ActualWidth > 0);
+        tokens.SelectedIndex = 1;
+        Assert.Equal("Random draw (u): not used.", label.Text);
+        var greedy = Assert.IsType<CandidateRow>(grid.Items[0]);
+        Assert.Equal(1, greedy.Cdf);
+        CheckCells(greedy, ("Sampling probability", "1.0"), ("CDF", "1.0"),
+            ("Range start (inclusive)", "0.0"), ("Range end (exclusive)", "1.0"));
+        CheckCells(Assert.IsType<CandidateRow>(grid.Items[1]), ("Sampling probability", "0.0"),
+            ("CDF", "1.0"), ("Range start (inclusive)", "1.0"), ("Range end (exclusive)", "1.0"));
+        tokens.SelectedIndex = -1;
+        Assert.Equal("Random draw (u): no token selected.", label.Text);
+        Assert.Empty(grid.Items.Cast<object>());
     }
 
     private static void CheckCaptureToolbar(MainWindow window)

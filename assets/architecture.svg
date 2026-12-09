@@ -157,7 +157,7 @@
     <path d="M1413 390v7m11-7v7m-11 23v7m11-7v7m-24-24h7m-7 11h7m23-11h7m-7 11h7" stroke="#416c24" stroke-width="1.5"/>
     <text class="eyebrow green" x="1455" y="414">ACCELERATOR</text>
     <text x="1396" y="469" font-size="29" font-weight="650">NVIDIA GPU</text>
-    <text class="body" x="1396" y="508">FP32 transformer execution</text>
+    <text class="body" x="1396" y="508">FP32 / BF16 transformer</text>
     <path d="M1396 529H1714" stroke="#bfd6bb"/>
     <text class="body" x="1396" y="562">Prefill + autoregressive decode</text>
     <text class="body" x="1396" y="598">Attention + resident KV cache</text>

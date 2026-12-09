@@ -453,10 +453,10 @@ const char *model_weights_native_path(const Model *model)
     return model->weights_native_path;
 }
 
-/* Seek to one validated tensor, expand BF16 exactly into an owned FP32 array,
-   and reject non-finite weights. Batching avoids a second full serialized copy. */
+/* Keep native BF16 bits or expand them exactly to FP32, rejecting non-finite
+   weights in either mode. Only one host tensor is materialized at a time. */
 static bool expand_tensor(Model *model, const Tensor *tensor, const char *description,
-                          float **weights, char *error)
+                          bool bf16, void **weights, char *error)
 {
     _Static_assert(sizeof(float) == 4, "BF16 expansion requires a 32-bit float.");
     size_t elements = (size_t)tensor->shape[0];
@@ -465,9 +465,10 @@ static bool expand_tensor(Model *model, const Tensor *tensor, const char *descri
     }
     *weights = NULL;
     engine_etw_tensor_read_begin(tensor->name, tensor->rank, tensor->shape, elements);
-    float *converted = malloc(elements * sizeof(*converted));
+    size_t scalar_bytes = bf16 ? BF16_ELEMENT_BYTES : sizeof(float);
+    void *converted = malloc(elements * scalar_bytes);
     if (converted == NULL) {
-        snprintf(error, MODEL_ERROR_CAPACITY, "Cannot allocate FP32 %s.", description);
+        snprintf(error, MODEL_ERROR_CAPACITY, "Cannot allocate %s %s.", bf16 ? "BF16" : "FP32", description);
         engine_etw_tensor_read_end(tensor->name, false, error);
         return false;
     }
@@ -499,12 +500,18 @@ static bool expand_tensor(Model *model, const Tensor *tensor, const char *descri
             uint32_t bits = ((uint32_t)serialized[BF16_ELEMENT_BYTES * index] |
                              ((uint32_t)serialized[BF16_ELEMENT_BYTES * index + 1] << 8))
                 << BF16_TO_FP32_SHIFT;
-            memcpy(&converted[position + index], &bits, sizeof(bits));
-            if (!isfinite(converted[position + index])) {
+            float value;
+            memcpy(&value, &bits, sizeof(bits));
+            if (!isfinite(value)) {
                 snprintf(error, MODEL_ERROR_CAPACITY, "Non-finite %s.", description);
                 engine_etw_tensor_read_end(tensor->name, false, error);
                 free(converted);
                 return false;
+            }
+            if (bf16) {
+                ((uint16_t *)converted)[position + index] = (uint16_t)(bits >> BF16_TO_FP32_SHIFT);
+            } else {
+                ((float *)converted)[position + index] = value;
             }
         }
         position += count;
@@ -514,17 +521,17 @@ static bool expand_tensor(Model *model, const Tensor *tensor, const char *descri
     return true;
 }
 
-bool model_load_embedding_weights(Model *model, float **weights, char *error)
+bool model_load_embedding_weights(Model *model, bool bf16, void **weights, char *error)
 {
-    return expand_tensor(model, &model->tensors[0], "embedding weight", weights, error);
+    return expand_tensor(model, &model->tensors[0], "embedding weight", bf16, weights, error);
 }
 
 bool model_load_block_weights(Model *model, BlockWeights *weights, char *error)
 {
-    return model_load_layer_weights(model, 0, weights, error);
+    return model_load_layer_weights(model, 0, false, weights, error);
 }
 
-bool model_load_layer_weights(Model *model, int layer, BlockWeights *weights, char *error)
+bool model_load_layer_weights(Model *model, int layer, bool bf16, BlockWeights *weights, char *error)
 {
     memset(weights, 0, sizeof(*weights));
     if (layer < 0 || layer >= MODEL_LAYER_COUNT) {
@@ -541,7 +548,7 @@ bool model_load_layer_weights(Model *model, int layer, BlockWeights *weights, ch
         if (tensor->rank == 2) {
             weights->elements[index] *= (size_t)tensor->shape[1];
         }
-        if (!expand_tensor(model, tensor, tensor->name, &weights->values[index], error)) {
+        if (!expand_tensor(model, tensor, tensor->name, bf16, &weights->values[index], error)) {
             model_free_block_weights(weights);
             return false;
         }
@@ -549,9 +556,9 @@ bool model_load_layer_weights(Model *model, int layer, BlockWeights *weights, ch
     return true;
 }
 
-bool model_load_final_norm(Model *model, float **weights, char *error)
+bool model_load_final_norm(Model *model, bool bf16, void **weights, char *error)
 {
-    return expand_tensor(model, &model->tensors[2], "model.norm.weight", weights, error);
+    return expand_tensor(model, &model->tensors[2], "model.norm.weight", bf16, weights, error);
 }
 
 void model_free_block_weights(BlockWeights *weights)

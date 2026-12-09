@@ -1,0 +1,154 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Locate Visual Studio 2026
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -version '[18.0,19.0)' `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio 2026 C++ tools were not found.' }
+          "VS_INSTALLATION=$vs" >> $env:GITHUB_ENV
+          (Join-Path $vs 'MSBuild\Current\Bin') >> $env:GITHUB_PATH
+
+      - name: Install CUDA 13.5 build tools
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'cuda-13.5.0.exe'
+          Invoke-WebRequest `
+            'https://developer.download.nvidia.com/compute/cuda/13.5.0/network_installers/cuda_13.5.0_windows_x86_64_network.exe' `
+            -OutFile $installer
+          $expected = 'A03530C404B881BB2B34D23DE3FD6A74E819ED9D4FD5633F428C30CF85F012E3'
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $expected) {
+            throw 'CUDA installer checksum mismatch.'
+          }
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=NVIDIA Corporation') {
+            throw 'CUDA installer is not signed by NVIDIA.'
+          }
+          $install = Start-Process $installer -Wait -PassThru -ArgumentList @(
+            '-s', 'nvcc_13.5', 'cudart_13.5', 'crt_13.5', 'nvvm_13.5',
+            'cccl_13.5', 'nvtx_13.5', 'visual_studio_integration_13.5'
+          )
+          if ($install.ExitCode -notin @(0, 3010)) { throw "CUDA installation failed: $($install.ExitCode)" }
+          $cuda = "$env:ProgramFiles\NVIDIA GPU Computing Toolkit\CUDA\v13.5"
+          $integration = Join-Path $env:VS_INSTALLATION 'MSBuild\Microsoft\VC\v180\BuildCustomizations\CUDA 13.5.props'
+          foreach ($file in @("$cuda\bin\nvcc.exe", "$cuda\include\nvtx3\nvToolsExt.h", $integration)) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing CUDA build input: $file" }
+          }
+          "CUDA_PATH=$cuda" >> $env:GITHUB_ENV
+          "$cuda\bin" >> $env:GITHUB_PATH
+          & "$cuda\bin\nvcc.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot run nvcc.' }
+
+      - name: Build inference server
+        run: |
+          msbuild .\src\inference\inference.vcxproj /m /nologo /verbosity:minimal `
+            /p:Configuration=Release /p:Platform=x64 /p:CudaBuildVersion=13.5
+          if ($LASTEXITCODE -ne 0) { throw 'Inference server build failed.' }
+
+      - name: Test Model Monitor (non-interactive)
+        run: |
+          dotnet test .\tests\TokenTrail.ModelMonitor.Tests\TokenTrail.ModelMonitor.Tests.csproj `
+            --configuration Release --nologo --verbosity minimal `
+            --filter 'FullyQualifiedName!~ProductionProviderReplaysThroughReaderAndWpfNavigation'
+          if ($LASTEXITCODE -ne 0) { throw 'Model Monitor tests failed.' }
+
+      - name: Test CPU helpers and telemetry references
+        run: |
+          python .\tests\test_chat.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Chat tests failed.' }
+          python .\tests\test_http_client.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'HTTP client tests failed.' }
+          python -m unittest discover -s .\tests -p 'test_*_reference.py' -v
+          if ($LASTEXITCODE -ne 0) { throw 'Telemetry reference tests failed.' }
+
+      - name: Publish single-file Model Monitor
+        run: |
+          dotnet publish .\src\monitor\monitor.csproj --configuration Release `
+            --runtime win-x64 --self-contained true --output .\out\publish\monitor `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=embedded
+          if ($LASTEXITCODE -ne 0) { throw 'Model Monitor publish failed.' }
+
+      - name: Package Windows ZIP
+        id: package
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "build-$env:GITHUB_RUN_NUMBER" }
+          $archive = .\tools\package_release.ps1 -Version $version `
+            -VisualStudioPath $env:VS_INSTALLATION -CudaPath $env:CUDA_PATH
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: token-trail-win-x64
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: build
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows package
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: token-trail-win-x64
+          path: release
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $archives = @(Get-ChildItem .\release -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one release ZIP.' }
+          $archive = $archives[0].FullName
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG $archive --clobber
+          } else {
+            $options = @('--verify-tag', '--generate-notes', '--title', "Token Trail $env:RELEASE_TAG",
+              '--notes', 'Windows x64: extract the ZIP, then run TokenTrail.ModelMonitor.exe or token-trail.exe. Model Monitor is self-contained and single-file. The server requires a compatible NVIDIA driver/GPU (compute capability 8.6 or newer) and separately downloaded Qwen3-0.6B model assets. Model weights are not included. See the bundled README for setup.')
+            if ($env:RELEASE_TAG -match '-') { $options += '--prerelease' }
+            gh release create $env:RELEASE_TAG $archive @options
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed.' }

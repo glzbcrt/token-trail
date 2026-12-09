@@ -2,8 +2,6 @@
   <img src="assets/logo.png" alt="TokenTrail logo" width="640">
 </p>
 
-# Token Trail
-
 A native Windows CUDA inference server for the pinned **Qwen3-0.6B** model.
 One Visual Studio solution, a C/CUDA server and the optional C# WPF Model Monitor, no CMake.
 The model loader, tokenizer, FP32 decoder, sampling, HTTP server, and vendored
@@ -178,6 +176,29 @@ To select another installed CUDA integration version, pass
 `/p:CudaBuildVersion=VERSION`. To target a different supported GPU architecture,
 pass, for example, `/p:CudaCodeGeneration=compute_89,sm_89`.
 Both properties are also editable in `src\inference\inference.vcxproj`.
+
+### GitHub Actions builds and releases
+
+The **Build and release** workflow builds Windows x64 Release binaries on pushes
+to `main`, pull requests, version tags, and manual runs. It uses Visual Studio
+2026, CUDA 13.5, and .NET 10. CPU-only tests and non-interactive Model Monitor
+tests run before packaging. The desktop-focus-dependent WPF navigation test
+and model/GPU inference tests remain local checks, not release-runner checks.
+
+Every successful run uploads a `token-trail-win-x64` workflow artifact containing
+one ZIP. Pushing a version tag, for example `v0.1.0`, also creates a GitHub Release
+and attaches `token-trail-v0.1.0-win-x64.zip`. Tags containing a hyphen, such as
+`v0.1.0-rc.1`, create prereleases. Re-running a tag build replaces its ZIP asset.
+
+The ZIP contains `token-trail.exe`, **one self-contained
+`TokenTrail.ModelMonitor.exe`** (no separate .NET installation required),
+app-local x64 MSVC runtime DLLs for the native server, documentation, both
+telemetry atlases, and redistribution notices. Extract the entire ZIP into one
+directory before running either application. The inference server statically
+links the CUDA runtime, but still requires a compatible NVIDIA driver and GPU;
+the release targets compute capability 8.6 with PTX for newer devices.
+Model weights are **not included**: prepare/download the model separately and
+pass its directory using `--model-dir`.
 
 ## Jupyter notebook examples
 

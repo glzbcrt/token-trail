@@ -75,7 +75,8 @@ jobs:
       - name: Build inference server
         run: |
           msbuild .\src\inference\inference.vcxproj /m /nologo /verbosity:minimal `
-            /p:Configuration=Release /p:Platform=x64 /p:CudaBuildVersion=13.5
+            /p:Configuration=Release /p:Platform=x64 /p:CudaBuildVersion=13.5 `
+            "/p:CudaToolkitCustomDir=$env:CUDA_PATH"
           if ($LASTEXITCODE -ne 0) { throw 'Inference server build failed.' }
 
       - name: Test Model Monitor (non-interactive)

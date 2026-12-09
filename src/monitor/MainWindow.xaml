@@ -45,6 +45,16 @@
               <MenuItem x:Name="CaptureFileIo" Header="Windows File I/O (sensitive)" IsCheckable="True"
                         StaysOpenOnClick="True" IsChecked="True"
                         ToolTip="System-wide file tracing is on by default. Select a LOAD row to see model-file opens and reads alongside tensor events. Paths can contain sensitive information."/>
+              <Separator/>
+              <MenuItem x:Name="CaptureBufferMenu" Header="Capture buffering"
+                        ToolTip="Larger buffers absorb bursts but use more memory. Saving an ETL uses a second ETW buffer pool. The event queue consumes additional memory. Retention limits are unchanged.">
+                <MenuItem x:Name="StandardBuffers" Header="Standard: 64 MiB ETW / 4,096 queued events"
+                          IsCheckable="True" StaysOpenOnClick="True" Click="CaptureBufferChanged"/>
+                <MenuItem x:Name="LargerBuffers" Header="Larger: 128 MiB ETW / 32,768 queued events"
+                          IsCheckable="True" IsChecked="True" StaysOpenOnClick="True" Click="CaptureBufferChanged"/>
+                <MenuItem x:Name="LargeBuffers" Header="Large: 256 MiB ETW / 65,536 queued events"
+                          IsCheckable="True" StaysOpenOnClick="True" Click="CaptureBufferChanged"/>
+              </MenuItem>
             </ContextMenu>
           </Button.ContextMenu>
           <StackPanel Orientation="Horizontal">
@@ -127,7 +137,7 @@
                        ToolTip="Visible events / total events for the selected row"/>
             <Button x:Name="EventFilterButton" Click="OpenEventFilter" Margin="0" Padding="12,7"
                     AutomationProperties.Name="Filter event types"
-                    ToolTip="Choose which event types to display. Capture and retained data are unchanged.">
+                    ToolTip="All supported event types, grouped by component, plus other types observed anywhere in this capture. Only the displayed timeline is filtered; capture and retained data are unchanged.">
               <Button.ContextMenu>
                 <ContextMenu x:Name="EventFilterMenu" Opened="EventFilterOpened" Placement="Bottom"
                              MinWidth="240" MaxHeight="360"
@@ -152,6 +162,7 @@
           <DataGrid x:Name="EventsGrid" SelectionChanged="EventSelected" PreviewKeyDown="NavigateRecords"
                     ScrollViewer.HorizontalScrollBarVisibility="Visible">
             <DataGrid.Columns>
+              <DataGridTextColumn x:Name="EventIdColumn" Header="Event ID" Width="80" MinWidth="80" CanUserSort="False"/>
               <DataGridTextColumn Header="Trace ms" Binding="{Binding RelativeMs, StringFormat=F3}" Width="100" MinWidth="100"/>
               <DataGridTextColumn Header="Event" Binding="{Binding Name}" Width="180" MinWidth="180"/>
               <DataGridTextColumn Header="Thread" Binding="{Binding ThreadId}" Width="70" MinWidth="70"/>
@@ -218,6 +229,15 @@
           <ListBox DockPanel.Dock="Top" x:Name="TokensList" Height="80" DisplayMemberPath="Display"
                    SelectionChanged="TokenSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto"
                    ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsNonTopSelection}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource NonTopTokenBrush}"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </ListBox.ItemContainerStyle>
             <ListBox.ItemsPanel>
               <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
             </ListBox.ItemsPanel>

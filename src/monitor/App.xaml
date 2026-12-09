@@ -238,16 +238,17 @@
     </Style>
     <Style TargetType="ListBoxItem">
       <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource InsetBrush}"/>
       <Setter Property="FontFamily" Value="Consolas"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="Chrome" Background="{DynamicResource InsetBrush}" CornerRadius="6" Padding="10,7" Margin="0,0,6,4">
+            <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="6" Padding="10,7" Margin="0,0,6,4">
               <ContentPresenter VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectionBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource SelectionBrush}"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>

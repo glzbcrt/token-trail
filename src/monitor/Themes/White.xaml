@@ -8,6 +8,7 @@
   <SolidColorBrush x:Key="StrokeBrush" Color="#DADADA"/>
   <SolidColorBrush x:Key="SelectionBrush" Color="#E4E4E7"/>
   <SolidColorBrush x:Key="WarningBrush" Color="#855100"/>
+  <SolidColorBrush x:Key="NonTopTokenBrush" Color="#FFF4CC"/>
   <SolidColorBrush x:Key="SuccessBrush" Color="#E6F4EA"/>
   <SolidColorBrush x:Key="SuccessTextBrush" Color="#14532D"/>
   <SolidColorBrush x:Key="FolderIconBrush" Color="#B45309"/>

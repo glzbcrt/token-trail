@@ -144,19 +144,15 @@ KV caches and other workspaces. The model's position limit is not a promise that
 the corresponding allocation fits your GPU. Allocation failure stops startup;
 there is no automatic capacity reduction or CPU fallback.
 
-The server binds only to `127.0.0.1`. Startup displays a Token Trail ASCII banner
-with large cyan/blue/purple block lettering, an offset outline, corner brackets,
-and a model-layer/token-trail illustration in wide terminals. A brief white
-shimmer and moving token pulse animate in interactive terminals. It also shows
-an educational inference server description and the available endpoints.
+The server binds only to `127.0.0.1`. Startup displays a simple
+**Token Trail - Inference Server** banner, an educational inference server
+description, and the available endpoints.
 After the weights and GPU decoder are loaded and the listener has started,
 the server prints `Model loaded successfully. Ready to accept requests.`
 followed by its listening address. Each request logs its UTC completion
 timestamp (ISO 8601 with milliseconds), method, path, and elapsed processing time
-in milliseconds to standard output, including failed requests. Redirected output
-is plain text with a single static banner. Ordinary-width terminals keep the
-large lettering without the side illustration; narrow terminals use compact artwork;
-`NO_COLOR=1` or `TERM=dumb` disables color and animation.
+in milliseconds to standard output, including failed requests. Startup output
+is plain text, with no ASCII artwork, color codes, or animation.
 Use `--port 0` to request a free port, or
 omit `--port` for the default 8080. Ctrl+C shuts down the listener and decoder.
 Only one inference request (chat, embedding, scalar, or decisions) uses the decoder at a
@@ -262,7 +258,13 @@ vector icons with transparent backgrounds.
 The top-right toolbar contains **Open .etl**, **Start live**, **Stop**,
 **Capture options**, and **Help**. Open **Capture options** to toggle saving
 to `.etl`, diagnostics, token bytes, rendered prompts/inputs, and Windows File
-I/O. Options keep their existing defaults and cannot change during capture.
+I/O. Capture categories keep their existing defaults; options cannot change during capture.
+**Capture buffering** provides Standard (64 MiB per ETW session / 4,096 queued
+events), Larger (128 MiB / 32,768 events, the default), and Large (256 MiB /
+65,536 events) presets. The queue uses additional, payload-dependent memory.
+Saving an ETL starts a second session with its own ETW buffer pool, so the
+default requests 256 MiB of ETW buffers when recording. Windows may adjust the
+actual pool allocation.
 The workspace opens directly without a separate Inference tab; capture status
 and retention/loss counters remain visible in the footer.
 
@@ -282,6 +284,12 @@ Select a request for its events/properties in the left-hand request inspector. S
 decode event to inspect that output index below; clicking a token selects its
 sampling event. The right-hand token selection panel shows the raw top 20, selected-token details
 (even outside that top 20), seed, sampling policy, and actual PRNG transitions.
+The panel 02 event filter always lists all supported event types in component
+submenus, even before capture or when the selected request contains none of
+them. Additional event types observed anywhere in the capture appear under
+**Other**. Selections persist across requests; **Select all** and **Clear
+selection** apply to every group. This filter changes only the displayed timeline,
+not capture keywords or retained data.
 Raw and sampling probabilities are distinct; forced tokens report that the
 sampler was not applied. The top 20 are not the complete distribution.
 The selected event's details in panel **02** have **General** and **Event** tabs.
@@ -409,6 +417,16 @@ retention omissions, ETW loss and live queue drops separately. Offline reading
 uses backpressure rather than dropping events before reconstruction. Partial or
 older generation-only captures are explicitly identified; missing values are
 not fabricated. See [the ETW reference](etw.html) for all events and filters.
+
+Larger capture buffers absorb bursts; they do not guarantee loss-free tracing
+or increase the retention limits above. Check the footer: **ETW lost events**
+reports Windows session/source losses (combined across live and recording
+sessions), **live UI queue drops** means the bounded input queue filled, and
+**omitted details** means reconstruction retention limits were reached. The
+footer also shows queue occupancy/capacity and the requested ETW pool size.
+Saving an ETL is independent of UI queue drops and in-memory retention, but
+its own ETW session can still lose events. If system-wide File I/O is not
+needed, disabling it reduces capture traffic.
 
 Focused model, native-provider and Windows-schema ETL replay, and WPF navigation checks:
 

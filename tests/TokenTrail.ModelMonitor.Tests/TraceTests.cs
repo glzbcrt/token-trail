@@ -86,6 +86,36 @@ public class TraceTests
         Assert.DoesNotContain(token.Rows, row => row.Selected);
     }
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [InlineData(500, true)]
+    [InlineData(-1, false)]
+    public void NonTopSelectionComparesActualSelectionWithRawRankOne(int selected, bool expected)
+    {
+        var store = new TraceStore();
+        var generation = Guid.NewGuid();
+        store.Add(Event("SamplingStop", generation, fields: [("OutputIndex", "0"), ("SelectedTokenId", $"{selected}")]));
+        store.Add(Event("TokenCandidate", generation, fields: [("OutputIndex", "0"), ("TokenId", "1"), ("Rank", "1")]));
+        Assert.Equal(expected, store.Requests[0].Tokens[0].IsNonTopSelection);
+    }
+
+    [Fact]
+    public void NonTopSelectionWaitsForRankOneAndUpdatesAsLiveDiagnosticsArrive()
+    {
+        var store = new TraceStore();
+        var generation = Guid.NewGuid();
+        store.Add(Event("TokenCandidate", generation, fields: [("OutputIndex", "0"), ("TokenId", "2"), ("Rank", "2")]));
+        var token = store.Requests[0].Tokens[0];
+        Assert.False(token.IsNonTopSelection);
+        store.Add(Event("SamplingStop", generation, fields: [("OutputIndex", "0"), ("SelectedTokenId", "2")]));
+        Assert.False(token.IsNonTopSelection);
+        store.Add(Event("TokenCandidate", generation, fields: [("OutputIndex", "0"), ("TokenId", "1"), ("Rank", "1")]));
+        Assert.True(token.IsNonTopSelection);
+        store.Add(Event("SamplingStop", generation, fields: [("OutputIndex", "0"), ("SelectedTokenId", "1")]));
+        Assert.False(token.IsNonTopSelection);
+    }
+
     [Fact]
     public void RetentionEvictsWholeRequestsAndStillRecordsCompletionOfHugeRequest()
     {

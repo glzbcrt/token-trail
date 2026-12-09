@@ -32,6 +32,9 @@ public sealed class TokenStep(int index)
     public Dictionary<int, TraceRecord> Candidates { get; } = [];
     public Dictionary<int, (byte[] Bytes, bool Truncated)> Text { get; } = [];
     public string Display => $"{Index}: {SelectedId?.ToString() ?? "?"} {TokenText(SelectedId)}";
+    public bool IsNonTopSelection => SelectedId is >= 0 &&
+        Candidates.Values.FirstOrDefault(candidate => candidate.Integer("Rank") == 1)?.Integer("TokenId") is int topId &&
+        topId >= 0 && topId != SelectedId;
 
     public string TokenText(int? id)
     {

@@ -10,19 +10,30 @@ public sealed class TraceInput : IDisposable
     public static readonly Guid Provider = new("0960522d-9e8e-42e7-83ba-55c2fbda2aba");
     private readonly object gate = new();
     private readonly CancellationTokenSource cancellation = new();
-    private readonly Channel<TraceRecord> records = Channel.CreateBounded<TraceRecord>(
-        new BoundedChannelOptions(4096) { SingleReader = true, SingleWriter = true });
+    private readonly Channel<TraceRecord> records;
     private TraceEventSession? liveSession;
     private TraceEventSession? fileSession;
     private ETWTraceEventSource? source;
     private long dropped;
     private long lost;
-    private bool stopped;
+    private volatile bool stopped;
     public ChannelReader<TraceRecord> Records => records.Reader;
     public Task Completion { get; private set; } = Task.CompletedTask;
     public string State { get; private set; } = "Starting...";
     public long DroppedEvents => Interlocked.Read(ref dropped);
     public long LostEvents => Interlocked.Read(ref lost);
+    public int BufferSizeMB { get; }
+    public int QueueCapacity { get; }
+
+    public TraceInput(int bufferSizeMB = 128, int queueCapacity = 32768)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSizeMB);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(queueCapacity);
+        BufferSizeMB = bufferSizeMB;
+        QueueCapacity = queueCapacity;
+        records = Channel.CreateBounded<TraceRecord>(
+            new BoundedChannelOptions(queueCapacity) { SingleReader = true, SingleWriter = true });
+    }
 
     public void OpenFile(string path) => Completion = Task.Run(() => Run(path, false, false, false, false, null));
     public void StartLive(bool details, bool text, string? savePath, bool prompt = false, bool fileIo = false) =>
@@ -44,14 +55,14 @@ public sealed class TraceInput : IDisposable
                 {
                     var name = $"TokenTrailModelMonitor-{Guid.NewGuid():N}";
                     liveSession = new TraceEventSession(name, TraceEventSessionOptions.NoRestartOnCreate)
-                        { StopOnDispose = true, BufferSizeMB = 64 };
+                        { StopOnDispose = true, BufferSizeMB = BufferSizeMB };
                     source = liveSession.Source;
                     if (savePath is not null)
                     {
                         // TraceEvent's file sessions cannot expose a real-time Source.
                         // A second owned session persists the same provider independently of UI drops.
                         fileSession = new TraceEventSession(name + "-file", savePath)
-                            { StopOnDispose = true, BufferSizeMB = 64 };
+                            { StopOnDispose = true, BufferSizeMB = BufferSizeMB };
                     }
                 }
                 source.Dynamic.All += data => ReadEvent(data, path is not null);
@@ -71,7 +82,7 @@ public sealed class TraceInput : IDisposable
             }
             source.Process();
             Interlocked.Exchange(ref lost, Math.Max(LostEvents, source.EventsLost));
-            State = stopped ? "Stopped." : "File loaded.";
+            CompleteSource(path is not null);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -94,6 +105,11 @@ public sealed class TraceInput : IDisposable
             }
             records.Writer.TryComplete();
         }
+    }
+
+    private void CompleteSource(bool fromFile)
+    {
+        State = stopped || !fromFile ? "Stopped." : "File loaded.";
     }
 
     private void ReadEvent(TraceEvent data, bool fromFile)
@@ -143,9 +159,11 @@ public sealed class TraceInput : IDisposable
         lock (gate)
         {
             if (stopped) return;
+            PollLoss();
+            // The reader can finish on another thread as soon as processing is interrupted.
+            stopped = true;
             if (liveSession is not null)
             {
-                PollLoss();
                 fileSession?.Stop();
                 liveSession.Stop();
             }
@@ -154,7 +172,6 @@ public sealed class TraceInput : IDisposable
                 cancellation.Cancel();
                 source?.StopProcessing();
             }
-            stopped = true;
         }
     }
 

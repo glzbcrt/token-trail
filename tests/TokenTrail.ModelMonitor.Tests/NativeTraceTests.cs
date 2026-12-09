@@ -8,6 +8,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Diagnostics.Tracing.Session;
 
 namespace TokenTrail.ModelMonitor.Tests;
 
@@ -25,6 +26,7 @@ public class NativeTraceTests
     [Fact]
     public async Task ProductionProviderReplaysThroughReaderAndWpfNavigation()
     {
+        await CheckLiveCaptureBuffers();
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "inference", "etw.c"))) root = root.Parent;
         Assert.NotNull(root);
@@ -320,7 +322,7 @@ public class NativeTraceTests
 
             var large = Path.Combine(directory, "backpressure.etl");
             Assert.Equal(0u, capture(large, 0x1F, 200));
-            using var blocked = new TraceInput();
+            using var blocked = new TraceInput(queueCapacity: 4096);
             blocked.OpenFile(large);
             var deadline = DateTime.UtcNow.AddSeconds(10);
             while (blocked.Records.Count < 4096 && !blocked.Completion.IsCompleted && DateTime.UtcNow < deadline)
@@ -335,6 +337,38 @@ public class NativeTraceTests
         {
             if (library != 0) NativeLibrary.Free(library);
             Directory.Delete(directory, true);
+        }
+    }
+
+    private static async Task CheckLiveCaptureBuffers()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"token-trail-buffers-{Guid.NewGuid():N}.etl");
+        try
+        {
+            using var input = new TraceInput(bufferSizeMB: 128, queueCapacity: 32);
+            input.StartLive(details: false, text: false, savePath: path);
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (input.State == "Starting..." && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            Assert.StartsWith("Capturing live;", input.State);
+            foreach (var name in new[] { "liveSession", "fileSession" })
+            {
+                var session = Assert.IsType<TraceEventSession>(typeof(TraceInput)
+                    .GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(input));
+                using var attached = new TraceEventSession(session.SessionName, TraceEventSessionOptions.Attach)
+                    { StopOnDispose = false };
+                Assert.True(attached.BufferSizeMB >= 128,
+                    $"{name} has only {attached.BufferSizeMB} MiB of ETW buffers.");
+            }
+            await Task.Run(input.Stop).WaitAsync(TimeSpan.FromSeconds(10));
+            await input.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Stopped.", input.State);
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 
@@ -406,6 +440,7 @@ public class NativeTraceTests
                 Assert.True(helpButton.TranslatePoint(new Point(), window).X >
                     logo.TranslatePoint(new Point(logo.ActualWidth, 0), window).X);
                 CheckCaptureToolbar(window);
+                CheckGlobalEventFilter(window);
                 var prepareHelp = typeof(MainWindow).GetMethod("PrepareHelpPage",
                     System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
                 var helpPath = Assert.IsType<string>(prepareHelp.Invoke(null, null));
@@ -443,6 +478,14 @@ public class NativeTraceTests
                 var tokens = (ListBox)window.FindName("TokensList");
                 Assert.Single(tokens.Items.Cast<object>());
                 tokens.SelectedIndex = -1;
+                tokens.SelectedIndex = 0;
+                Pump();
+                var tokenTile = (ListBoxItem)tokens.ItemContainerGenerator.ContainerFromIndex(0);
+                var highlightedChrome = (Border)tokenTile.Template.FindName("Chrome", tokenTile);
+                Assert.Equal(Color.FromRgb(255, 244, 204), ((SolidColorBrush)highlightedChrome.Background).Color);
+                tokens.SelectedIndex = -1;
+                Pump();
+                Assert.Equal(Color.FromRgb(255, 244, 204), ((SolidColorBrush)highlightedChrome.Background).Color);
                 tokens.SelectedIndex = 0;
                 var rows = (DataGrid)window.FindName("CandidatesGrid");
                 Assert.Equal(20, rows.Items.Count);
@@ -633,7 +676,7 @@ public class NativeTraceTests
                 Assert.Same(diskEvents[0], timeline.SelectedItem);
                 Assert.Single(requests.Items.Cast<object>());
                 eventMenu = OpenEventMenu(window);
-                Assert.All(eventMenu.Items.OfType<MenuItem>().Where(item => item.Tag is string),
+                Assert.All(EventItems(eventMenu),
                     item => Assert.True(item.IsChecked));
                 ((MenuItem)eventMenu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Empty(timeline.Items.Cast<object>());
@@ -664,7 +707,7 @@ public class NativeTraceTests
                 Assert.Equal(2, fileStore.FileIo.ModelOperations.Count);
                 ((MenuItem)eventMenu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(modelRecords.Count + diskEvents.Length, timeline.Items.Count);
-                Assert.All(eventMenu.Items.OfType<MenuItem>().Where(item => item.Tag is string),
+                Assert.All(EventItems(eventMenu),
                     item => Assert.True(item.IsChecked));
                 eventMenu.IsOpen = false;
                 CheckHeadWindow(window, headPath, generationRecords);
@@ -728,7 +771,7 @@ public class NativeTraceTests
         var menu = Assert.IsType<ContextMenu>(buttons[3].ContextMenu);
         Assert.True(menu.IsOpen);
         Assert.Same(buttons[3], menu.PlacementTarget);
-        var options = menu.Items.OfType<MenuItem>().ToArray();
+        var options = menu.Items.OfType<MenuItem>().Where(item => item.IsCheckable).ToArray();
         Assert.Equal(5, options.Length);
         foreach (var option in options)
         {
@@ -751,7 +794,90 @@ public class NativeTraceTests
         Assert.True(menu.IsOpen);
         Assert.False(((MenuItem)window.FindName("RecordFile")).IsChecked);
         Assert.True(((MenuItem)window.FindName("CapturePrompt")).IsChecked);
+        CheckCaptureBuffers(window);
         menu.IsOpen = false;
+    }
+
+    private static void CheckCaptureBuffers(MainWindow window)
+    {
+        var binding = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var bufferMenu = (MenuItem)window.FindName("CaptureBufferMenu");
+        var presets = bufferMenu.Items.Cast<MenuItem>().ToArray();
+        Assert.True(presets[1].IsChecked);
+        foreach (var (index, mb, capacity) in new[] { (0, 64, 4096), (2, 256, 65536), (1, 128, 32768) })
+        {
+            var preset = presets[index];
+            preset.IsChecked = !preset.IsChecked;
+            preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Same(preset, Assert.Single(presets, option => option.IsChecked));
+            Assert.Equal(mb, typeof(MainWindow).GetField("captureBufferSizeMB", binding)!.GetValue(window));
+            Assert.Equal(capacity, typeof(MainWindow).GetField("captureQueueCapacity", binding)!.GetValue(window));
+            preset.IsChecked = false;
+            preset.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.True(preset.IsChecked);
+        }
+    }
+
+    private static void CheckGlobalEventFilter(MainWindow window)
+    {
+        var binding = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var menu = (ContextMenu)window.FindName("EventFilterMenu");
+        var requests = (DataGrid)window.FindName("RequestsGrid");
+        var events = (DataGrid)window.FindName("EventsGrid");
+        void Rebuild() => typeof(MainWindow).GetMethod("EventFilterOpened", binding)!
+            .Invoke(window, [menu, new RoutedEventArgs()]);
+        Rebuild();
+        Assert.Empty(requests.Items.Cast<object>());
+        Assert.Equal(43, EventItems(menu).Count());
+        Assert.Equal(7, menu.Items.OfType<MenuItem>().Count(item => item.Items.Count > 0));
+        Assert.Contains(EventItems(menu), item => item.Tag as string == "TensorGpuAllocationFailed");
+        Assert.Contains(EventItems(menu), item => item.Tag as string == "DecisionQuestionStop");
+        Assert.Contains(EventItems(menu), item => item.Tag as string == "FileRead");
+
+        var input = new TraceInput();
+        typeof(MainWindow).GetMethod("Begin", binding)!.Invoke(window, [input]);
+        Assert.False(((MenuItem)window.FindName("CaptureBufferMenu")).IsEnabled);
+        var publish = typeof(TraceInput).GetMethod("Publish", binding)!;
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        foreach (var (activity, name) in new[]
+        {
+            (first, "HttpRequestStart"), (second, "HttpRequestStart"), (second, "FutureDiagnostic")
+        })
+            publish.Invoke(input, [new TraceRecord(DateTime.UtcNow, 0, 1, 1, activity, Guid.Empty,
+                name, new Dictionary<string, string>()), false]);
+        typeof(MainWindow).GetMethod("Drain", binding)!.Invoke(window, null);
+        Assert.True(((MenuItem)window.FindName("CaptureBufferMenu")).IsEnabled);
+        requests.SelectedIndex = 0;
+        var idColumn = Assert.IsType<DataGridTextColumn>(window.FindName("EventIdColumn"));
+        Assert.Equal("Event ID", idColumn.Header);
+        object EventId(TraceRecord record) => ((System.Windows.Data.Binding)idColumn.Binding).Converter
+            .Convert(record, typeof(int), null!, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(1, EventId(Assert.Single(events.Items.Cast<TraceRecord>())));
+        Rebuild();
+        var other = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.Header as string == "Other");
+        Assert.Equal("FutureDiagnostic", Assert.Single(other.Items.Cast<MenuItem>()).Tag);
+        Assert.DoesNotContain(events.Items.Cast<TraceRecord>(), record => record.Name == "FutureDiagnostic");
+        SetEventChecked(menu, "FutureDiagnostic", false);
+        requests.SelectedIndex = 1;
+        Assert.Single(events.Items.Cast<TraceRecord>());
+        Assert.Equal(1, EventId(Assert.Single(events.Items.Cast<TraceRecord>())));
+        Rebuild();
+        Assert.False(Assert.Single(EventItems(menu), item => item.Tag as string == "FutureDiagnostic").IsChecked);
+        ((MenuItem)menu.Items[1]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.All(EventItems(menu), item => Assert.False(item.IsChecked));
+        Assert.Empty(events.Items.Cast<TraceRecord>());
+        ((MenuItem)menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.All(EventItems(menu), item => Assert.True(item.IsChecked));
+        Assert.Equal(2, events.Items.Count);
+        Assert.Equal(new object[] { 1, 2 }, events.Items.Cast<TraceRecord>().Select(EventId));
+        SetEventChecked(menu, "HttpRequestStart", false);
+        Assert.Equal(2, EventId(Assert.Single(events.Items.Cast<TraceRecord>())));
+        typeof(MainWindow).GetMethod("Begin", binding)!.Invoke(window, [new TraceInput()]);
+        typeof(MainWindow).GetMethod("Drain", binding)!.Invoke(window, null);
+        Rebuild();
+        Assert.Equal(43, EventItems(menu).Count());
+        Assert.All(EventItems(menu), item => Assert.True(item.IsChecked));
     }
 
     private static void CheckInspectorScroll(MainWindow window)
@@ -1077,12 +1203,15 @@ public class NativeTraceTests
 
     private static void SetEventChecked(ContextMenu menu, string name, bool enabled)
     {
-        var item = Assert.Single(menu.Items.OfType<MenuItem>(), item => item.Tag as string == name);
+        var item = Assert.Single(EventItems(menu), item => item.Tag as string == name);
         Assert.True(item.IsCheckable);
         Assert.True(item.StaysOpenOnClick);
         item.IsChecked = enabled;
         item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
+
+    private static IEnumerable<MenuItem> EventItems(ContextMenu menu) =>
+        menu.Items.OfType<MenuItem>().SelectMany(group => group.Items.OfType<MenuItem>());
 
     private static void Pump()
     {

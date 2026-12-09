@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -27,9 +28,11 @@ public partial class MainWindow : Window
     private string? displayedHeadDetails;
     private TraceRecord? displayedEvent;
     private int displayedCacheRevision = -1;
-    private readonly SortedSet<string> eventNames = new(StringComparer.Ordinal);
+    private readonly SortedSet<string> eventNames = new(TraceEventCatalog.Groups.Values.SelectMany(names => names), StringComparer.Ordinal);
     private HashSet<string>? includedEventNames;
     private TraceRecord[] timelineEvents = [];
+    private int captureBufferSizeMB = 128;
+    private int captureQueueCapacity = 32768;
 
     public MainWindow()
     {
@@ -75,11 +78,13 @@ public partial class MainWindow : Window
         EventFilterMenu.IsOpen = false;
         CaptureOptionsMenu.IsOpen = false;
         eventNames.Clear();
+        eventNames.UnionWith(TraceEventCatalog.Groups.Values.SelectMany(names => names));
         includedEventNames = null;
         timelineEvents = [];
         ended = false;
         OpenButton.IsEnabled = LiveButton.IsEnabled = false;
         RecordFile.IsEnabled = Detailed.IsEnabled = TokenText.IsEnabled = CapturePrompt.IsEnabled = CaptureFileIo.IsEnabled = false;
+        CaptureBufferMenu.IsEnabled = false;
         StopButton.IsEnabled = true;
         ClearEventDetails();
         RefreshViews();
@@ -104,7 +109,7 @@ public partial class MainWindow : Window
             if (dialog.ShowDialog(this) != true) return;
             path = dialog.FileName;
         }
-        var next = new TraceInput();
+        var next = new TraceInput(bufferSizeMB: captureBufferSizeMB, queueCapacity: captureQueueCapacity);
         var details = Detailed.IsChecked == true;
         var text = TokenText.IsChecked == true;
         var prompt = CapturePrompt.IsChecked == true;
@@ -129,6 +134,7 @@ public partial class MainWindow : Window
         int count = 0;
         while (count < 2000 && input.Records.TryRead(out var record))
         {
+            eventNames.Add(record.Name);
             store.Add(record);
             count++;
         }
@@ -140,6 +146,7 @@ public partial class MainWindow : Window
             $"File I/O: {store.FileIo.ModelOperations.Count} model operations kept; " +
             $"recent buffer: {store.FileIo.Operations.Count}/10000; buffer evictions: {store.FileIo.Evicted}. " +
             $"ETW lost events: {input.LostEvents}; live UI queue drops: {input.DroppedEvents}. " +
+            $"Input queue: {input.Records.Count:N0}/{input.QueueCapacity:N0}; ETW buffer pool: {input.BufferSizeMB} MiB per live/recording session. " +
             "Missing starts/stops or candidates mean incomplete data, not zero values.";
         if (input.Completion.IsCompleted && !input.Records.TryPeek(out _))
         {
@@ -151,6 +158,7 @@ public partial class MainWindow : Window
             }
             OpenButton.IsEnabled = LiveButton.IsEnabled = true;
             RecordFile.IsEnabled = Detailed.IsEnabled = TokenText.IsEnabled = CapturePrompt.IsEnabled = CaptureFileIo.IsEnabled = true;
+            CaptureBufferMenu.IsEnabled = true;
             StopButton.IsEnabled = false;
         }
         if (count > 0) RefreshViews();
@@ -231,18 +239,42 @@ public partial class MainWindow : Window
         CaptureOptionsMenu.IsOpen = true;
     }
 
+    private void CaptureBufferChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem item) return;
+        (captureBufferSizeMB, captureQueueCapacity) = item == StandardBuffers ? (64, 4096)
+            : item == LargeBuffers ? (256, 65536) : (128, 32768);
+        StandardBuffers.IsChecked = item == StandardBuffers;
+        LargerBuffers.IsChecked = item == LargerBuffers;
+        LargeBuffers.IsChecked = item == LargeBuffers;
+    }
+
     private void EventFilterOpened(object sender, RoutedEventArgs e)
     {
         while (EventFilterMenu.Items.Count > 3) EventFilterMenu.Items.RemoveAt(3);
-        foreach (var name in eventNames)
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (group, names) in TraceEventCatalog.Groups)
         {
-            var item = new MenuItem
+            AddGroup(group, names.Order(StringComparer.Ordinal));
+            known.UnionWith(names);
+        }
+        var other = eventNames.Where(name => !known.Contains(name)).ToArray();
+        if (other.Length > 0) AddGroup("Other", other);
+
+        void AddGroup(string header, IEnumerable<string> names)
+        {
+            var group = new MenuItem { Header = header, StaysOpenOnClick = true };
+            foreach (var name in names)
             {
-                Header = name, Tag = name, IsCheckable = true, StaysOpenOnClick = true,
-                IsChecked = includedEventNames is null || includedEventNames.Contains(name)
-            };
-            item.Click += EventTypeChanged;
-            EventFilterMenu.Items.Add(item);
+                var item = new MenuItem
+                {
+                    Header = name, Tag = name, IsCheckable = true, StaysOpenOnClick = true,
+                    IsChecked = includedEventNames is null || includedEventNames.Contains(name)
+                };
+                item.Click += EventTypeChanged;
+                group.Items.Add(item);
+            }
+            EventFilterMenu.Items.Add(group);
         }
     }
 
@@ -272,7 +304,7 @@ public partial class MainWindow : Window
 
     private void UpdateEventChecks()
     {
-        foreach (var item in EventFilterMenu.Items.OfType<MenuItem>())
+        foreach (var item in EventFilterMenu.Items.OfType<MenuItem>().SelectMany(group => group.Items.OfType<MenuItem>()))
             if (item.Tag is string name)
                 item.IsChecked = includedEventNames is null || includedEventNames.Contains(name);
     }
@@ -303,6 +335,7 @@ public partial class MainWindow : Window
         refreshing = true;
         var events = request is null ? [] : store.EventsFor(request).ToArray();
         timelineEvents = events;
+        EventIdColumn.Binding = new Binding { Converter = new EventSequenceConverter(events), Mode = BindingMode.OneWay };
         eventNames.UnionWith(events.Select(record => record.Name));
         ApplyEventFilter();
         TokensList.ItemsSource = request?.Tokens.Values.ToArray();

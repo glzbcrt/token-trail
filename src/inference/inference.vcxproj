@@ -1,0 +1,362 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="DebugCuda|x64">
+      <Configuration>DebugCuda</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{FC08EFE7-1EDA-43A6-94AB-407120D62020}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>TokenTrail</RootNamespace>
+    <ProjectName>inference</ProjectName>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <CudaBuildVersion Condition="'$(CudaBuildVersion)' == ''">13.5</CudaBuildVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'DebugCuda'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Release'">false</UseDebugLibraries>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\CUDA $(CudaBuildVersion).props" />
+  </ImportGroup>
+  <PropertyGroup>
+    <RepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\'))</RepositoryRoot>
+    <OutDir>$(RepositoryRoot)out\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(RepositoryRoot)out\obj\inference\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>token-trail</TargetName>
+    <LocalDebuggerWorkingDirectory>$(RepositoryRoot)</LocalDebuggerWorkingDirectory>
+    <LocalDebuggerCommandArguments>--model-dir "$(RepositoryRoot)models\Qwen3-0.6B" --port 8080</LocalDebuggerCommandArguments>
+    <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
+    <CudaCodeGeneration Condition="'$(CudaCodeGeneration)' == ''">compute_86,sm_86</CudaCodeGeneration>
+    <EngineIncludes>$(ProjectDir);$(ProjectDir)..\vendor\cjson;$(ProjectDir)..\vendor\utf8proc;$(ProjectDir)..\vendor\oniguruma\src;$(ProjectDir)..\vendor\oniguruma;$(ProjectDir)..\vendor\civetweb\include</EngineIncludes>
+    <EngineDefines>WIN32;_WINDOWS;_CRT_SECURE_NO_WARNINGS;UTF8PROC_EXPORTS;ONIG_STATIC;TOKEN_TRAIL_ENABLE_NVTX</EngineDefines>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(EngineIncludes);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>$(EngineDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <ObjectFileName>$(IntDir)%(Filename).obj</ObjectFileName>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <CudaCompile>
+      <AdditionalOptions>-std=c++17 %(AdditionalOptions)</AdditionalOptions>
+      <CodeGeneration>$(CudaCodeGeneration)</CodeGeneration>
+      <CudaRuntime>Static</CudaRuntime>
+      <TargetMachinePlatform>64</TargetMachinePlatform>
+      <CompileOut>$(IntDir)%(Filename).obj</CompileOut>
+    </CudaCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(CudaToolkitLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>cudart_static.lib;bcrypt.lib;advapi32.lib;iphlpapi.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'DebugCuda'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <CudaCompile>
+      <Optimization>Od</Optimization>
+      <Runtime>MDd</Runtime>
+      <HostDebugInfo>true</HostDebugInfo>
+      <GPUDebugInfo Condition="'$(Configuration)' == 'Debug'">false</GPUDebugInfo>
+      <GPUDebugInfo Condition="'$(Configuration)' == 'DebugCuda'">true</GPUDebugInfo>
+    </CudaCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)' == 'Release'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <CudaCompile>
+      <Optimization>O2</Optimization>
+      <Runtime>MD</Runtime>
+      <GPUDebugInfo>false</GPUDebugInfo>
+    </CudaCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="server.c" />
+    <ClCompile Include="model.c" />
+    <ClCompile Include="tokenizer.c" />
+    <ClCompile Include="block.c" />
+    <ClCompile Include="inference.c" />
+    <ClCompile Include="chat.c" />
+    <ClCompile Include="sampler.c" />
+    <ClCompile Include="json_input.c" />
+    <ClCompile Include="json_output.c" />
+    <ClCompile Include="generation.c" />
+    <ClCompile Include="text_heads.c" />
+    <ClCompile Include="decisions.c" />
+    <ClCompile Include="etw.c" />
+    <CudaCompile Include="embedding.cu" />
+    <CudaCompile Include="transformer.cu" />
+    <ClInclude Include="block.h" />
+    <ClInclude Include="chat.h" />
+    <ClInclude Include="constants.h" />
+    <ClInclude Include="embedding.h" />
+    <ClInclude Include="etw.h" />
+    <ClInclude Include="cache_trace.h" />
+    <ClInclude Include="generation.h" />
+    <ClInclude Include="text_heads.h" />
+    <ClInclude Include="decisions.h" />
+    <ClInclude Include="inference.h" />
+    <ClInclude Include="json_input.h" />
+    <ClInclude Include="json_output.h" />
+    <ClInclude Include="model.h" />
+    <ClInclude Include="profiling.h" />
+    <ClInclude Include="sampler.h" />
+    <ClInclude Include="tokenizer.h" />
+    <ClInclude Include="windows_utf8.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\vendor\cjson\cJSON.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\utf8proc\utf8proc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\civetweb\src\civetweb.c">
+      <PreprocessorDefinitions>NO_FILES;NO_CGI;NO_SSL;OPENSSL_API_1_1;USE_STACK_SIZE=1048576;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regerror.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regparse.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regext.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regcomp.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regexec.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\reggnu.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regenc.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regsyntax.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regtrav.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regversion.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\st.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\onig_init.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\ascii.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf8.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf16_be.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf16_le.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf32_be.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf32_le.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_jp.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\sjis.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_1.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_2.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_3.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_4.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_5.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_6.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_7.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_8.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_9.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_10.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_11.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_13.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_14.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_15.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_16.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_tw.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_kr.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\big5.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\gb18030.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\koi8_r.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\cp1251.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_jp_prop.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\sjis_prop.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_unfold_key.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold1_key.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold2_key.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold3_key.c">
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+    </ClCompile>
+    <ClInclude Include="..\vendor\cjson\cJSON.h" />
+    <ClInclude Include="..\vendor\utf8proc\utf8proc.h" />
+    <ClInclude Include="..\vendor\oniguruma\config.h" />
+    <ClInclude Include="..\vendor\oniguruma\src\oniguruma.h" />
+    <ClInclude Include="..\vendor\civetweb\include\civetweb.h" />
+    <None Include="..\vendor\utf8proc\utf8proc_data.c" />
+    <None Include="..\vendor\cjson\LICENSE" />
+    <None Include="..\vendor\utf8proc\LICENSE.md" />
+    <None Include="..\vendor\oniguruma\COPYING" />
+    <None Include="..\vendor\civetweb\LICENSE.md" />
+    <None Include="..\vendor\civetweb\patches\civetweb-read-deadlines.patch" />
+    <None Include="..\..\README.md" />
+    <None Include="..\..\THIRD_PARTY_NOTICES.md" />
+    <None Include="..\..\tools\prepare_assets.py" />
+    <None Include="..\..\tests\test_server.py" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\CUDA $(CudaBuildVersion).targets" />
+  </ImportGroup>
+</Project>

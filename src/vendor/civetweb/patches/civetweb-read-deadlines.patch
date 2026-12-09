@@ -1,0 +1,246 @@
+diff --git a/include/civetweb.h b/include/civetweb.h
+index 167c6a76..41f2a4ea 100644
+--- a/include/civetweb.h
++++ b/include/civetweb.h
+@@ -1038,10 +1038,14 @@ CIVETWEB_API long long mg_store_body(struct mg_connection *conn,
+ */
+ 
+ 
++/* Local pinned-source extension: absolute server-request body timeout. */
++#define MG_READ_TIMEOUT (-2)
++
+ /* Read data from the remote end, return number of bytes read.
+    Return:
+      0     connection has been closed by peer. No more data could be read.
+      < 0   read error. No more data could be read from the connection.
++     MG_READ_TIMEOUT  absolute server-request body deadline expired.
+      > 0   number of bytes read into the buffer. */
+ CIVETWEB_API int mg_read(struct mg_connection *, void *buf, size_t len);
+ 
+diff --git a/src/civetweb.c b/src/civetweb.c
+index 9e321edf..05e32d2c 100644
+--- a/src/civetweb.c
++++ b/src/civetweb.c
+@@ -1680,6 +1680,14 @@ mg_get_current_time_ns(void)
+ 	return (((uint64_t)tsnow.tv_sec) * 1000000000) + (uint64_t)tsnow.tv_nsec;
+ }
+ 
++static uint64_t
++mg_get_monotonic_time_ns(void)
++{
++	struct timespec tsnow;
++	clock_gettime(CLOCK_MONOTONIC, &tsnow);
++	return (((uint64_t)tsnow.tv_sec) * 1000000000) + (uint64_t)tsnow.tv_nsec;
++}
++
+ 
+ #if defined(GCC_DIAGNOSTIC)
+ /* Show no warning in case system functions are not used. */
+@@ -2514,6 +2522,7 @@ struct mg_connection {
+ #endif
+ 	struct timespec req_time; /* Time (since system start) when the request
+ 	                           * was received */
++	uint64_t body_read_deadline_ns; /* Absolute server-request body deadline. */
+ 	int64_t num_bytes_sent;   /* Total bytes sent to client */
+ 	int64_t content_len;      /* How many bytes of content can be read
+ 	                           * !is_chunked: Content-Length header value
+@@ -6435,25 +6444,44 @@ pull_inner(FILE *fp,
+ }
+ 
+ 
+-static int
+-pull_all(FILE *fp, struct mg_connection *conn, char *buf, int len)
++static double
++request_read_timeout(const struct mg_connection *conn)
+ {
+-	int n, nread = 0;
+-	double timeout = -1.0;
+-	uint64_t start_time = 0, now = 0, timeout_ns = 0;
+-
++	double timeout = 0.0;
+ 	if (conn->dom_ctx->config[REQUEST_TIMEOUT]) {
+-		timeout = atoi(conn->dom_ctx->config[REQUEST_TIMEOUT]) / 1000.0;
++		timeout = strtod(conn->dom_ctx->config[REQUEST_TIMEOUT], NULL) / 1000.0;
+ 	}
+ 	if (timeout <= 0.0) {
+ 		timeout = strtod(config_options[REQUEST_TIMEOUT].default_value, NULL)
+ 		          / 1000.0;
+ 	}
+-	start_time = mg_get_current_time_ns();
++	return timeout;
++}
++
++
++static int
++pull_all(FILE *fp, struct mg_connection *conn, char *buf, int len)
++{
++	int n, nread = 0;
++	double timeout = request_read_timeout(conn);
++	uint64_t start_time = 0, now = 0, timeout_ns = 0;
++
++	start_time = mg_get_monotonic_time_ns();
+ 	timeout_ns = (uint64_t)(timeout * 1.0E9);
+ 
+ 	while ((len > 0) && STOP_FLAG_IS_ZERO(&conn->phys_ctx->stop_flag)) {
+-		n = pull_inner(fp, conn, buf + nread, len, timeout);
++		double remaining = timeout;
++		if (conn->body_read_deadline_ns != 0) {
++			now = mg_get_monotonic_time_ns();
++			if (now >= conn->body_read_deadline_ns) {
++				break;
++			}
++			remaining = (conn->body_read_deadline_ns - now) / 1.0E9;
++			if (remaining > timeout) {
++				remaining = timeout;
++			}
++		}
++		n = pull_inner(fp, conn, buf + nread, len, remaining);
+ 		if (n == -2) {
+ 			if (nread == 0) {
+ 				nread = -1; /* Propagate the error */
+@@ -6462,7 +6490,7 @@ pull_all(FILE *fp, struct mg_connection *conn, char *buf, int len)
+ 		} else if (n == -1) {
+ 			/* timeout */
+ 			if (timeout >= 0.0) {
+-				now = mg_get_current_time_ns();
++				now = mg_get_monotonic_time_ns();
+ 				if ((now - start_time) <= timeout_ns) {
+ 					continue;
+ 				}
+@@ -6610,8 +6638,8 @@ handle_request_stat_log(struct mg_connection *conn)
+ #endif
+ 
+ 
+-CIVETWEB_API int
+-mg_read(struct mg_connection *conn, void *buf, size_t len)
++static int
++read_body(struct mg_connection *conn, void *buf, size_t len)
+ {
+ 	if (len > INT_MAX) {
+ 		len = INT_MAX;
+@@ -6775,6 +6803,35 @@ mg_read(struct mg_connection *conn, void *buf, size_t len)
+ }
+ 
+ 
++CIVETWEB_API int
++mg_read(struct mg_connection *conn, void *buf, size_t len)
++{
++	int result;
++	uint64_t now;
++	if (conn == NULL || len == 0) {
++		return 0;
++	}
++	now = mg_get_monotonic_time_ns();
++	if (conn->connection_type == CONNECTION_TYPE_REQUEST
++	    && conn->body_read_deadline_ns == 0) {
++		/* One deadline spans all reads, including chunk framing/trailers.
++		 * It is unrelated to subsequent model execution or response writes. */
++		conn->body_read_deadline_ns =
++		    now + (uint64_t)(request_read_timeout(conn) * 1.0E9);
++	}
++	if (conn->body_read_deadline_ns != 0
++	    && now >= conn->body_read_deadline_ns) {
++		return MG_READ_TIMEOUT;
++	}
++	result = read_body(conn, buf, len);
++	if (conn->body_read_deadline_ns != 0
++	    && mg_get_monotonic_time_ns() >= conn->body_read_deadline_ns) {
++		return MG_READ_TIMEOUT;
++	}
++	return result;
++}
++
++
+ CIVETWEB_API int
+ mg_write(struct mg_connection *conn, const void *buf, size_t len)
+ {
+@@ -11098,6 +11155,8 @@ parse_http_response(char *buf, int len, struct mg_response_info *ri)
+ }
+ 
+ 
++enum { READ_MESSAGE_TIMEOUT = -3 };
++
+ /* Keep reading the input (either opened file descriptor fd, or socket sock,
+  * or SSL descriptor ssl) into buffer buf, until \r\n\r\n appears in the
+  * buffer (which marks the end of HTTP request). Buffer buf may already
+@@ -11151,8 +11210,15 @@ read_message(FILE *fp,
+ 			return -2;
+ 		}
+ 
+-		n = pull_inner(
+-		    fp, conn, buf + *nread, bufsiz - *nread, request_timeout);
++		clock_gettime(CLOCK_MONOTONIC, &last_action_time);
++		double remaining = request_timeout;
++		if (request_timeout >= 0.0) {
++			remaining -= mg_difftimespec(&last_action_time, &(conn->req_time));
++			if (remaining <= 0.0) {
++				return READ_MESSAGE_TIMEOUT;
++			}
++		}
++		n = pull_inner(fp, conn, buf + *nread, bufsiz - *nread, remaining);
+ 		if (n == -2) {
+ 			/* Receive error */
+ 			return -1;
+@@ -11166,11 +11232,11 @@ read_message(FILE *fp,
+ 			request_len = get_http_header_len(buf, *nread);
+ 		}
+ 
+-		if ((request_len == 0) && (request_timeout >= 0)) {
++		if (request_timeout >= 0) {
+ 			if (mg_difftimespec(&last_action_time, &(conn->req_time))
+-			    > request_timeout) {
++			    >= request_timeout) {
+ 				/* Timeout */
+-				return -1;
++				return READ_MESSAGE_TIMEOUT;
+ 			}
+ 		}
+ 	}
+@@ -17680,6 +17746,7 @@ reset_per_request_attributes(struct mg_connection *conn)
+ 	}
+ 
+ 	conn->num_bytes_sent = conn->consumed_content = 0;
++	conn->body_read_deadline_ns = 0;
+ 
+ 	conn->path_info = NULL;
+ 	conn->status_code = -1;
+@@ -17742,6 +17809,7 @@ close_socket_gracefully(struct mg_connection *conn)
+ #if defined(_WIN32)
+ 	char buf[MG_BUF_LEN];
+ 	int n;
++	uint64_t deadline;
+ #endif
+ 	struct linger linger;
+ 	int error_code = 0;
+@@ -17767,8 +17835,14 @@ close_socket_gracefully(struct mg_connection *conn)
+ 	 * behaviour is seen on Windows, when client keeps sending data
+ 	 * when server decides to close the connection; then when client
+ 	 * does recv() it gets no data back. */
++	/* Incoming progress must not retain this worker indefinitely. */
++	deadline = mg_get_monotonic_time_ns() + 1000000000;
+ 	do {
+-		n = pull_inner(NULL, conn, buf, sizeof(buf), /* Timeout in s: */ 1.0);
++		uint64_t now = mg_get_monotonic_time_ns();
++		if (now >= deadline) {
++			break;
++		}
++		n = pull_inner(NULL, conn, buf, sizeof(buf), (deadline - now) / 1.0E9);
+ 	} while (n > 0);
+ #endif
+ 
+@@ -18604,7 +18678,14 @@ get_message(struct mg_connection *conn, char *ebuf, size_t ebuf_len, int *err)
+ 		return 0;
+ 	}
+ 
+-	if ((conn->request_len == 0) && (conn->data_len == conn->buf_size)) {
++	if (conn->request_len == READ_MESSAGE_TIMEOUT && conn->data_len > 0) {
++		mg_snprintf(conn, NULL, ebuf, ebuf_len, "%s", "Request headers read timed out");
++		*err = 408;
++		return 0;
++	}
++
++	if (conn->request_len == -2
++	    || ((conn->request_len == 0) && (conn->data_len == conn->buf_size))) {
+ 		mg_snprintf(conn,
+ 		            NULL, /* No truncation check for ebuf */
+ 		            ebuf,

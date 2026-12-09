@@ -1,0 +1,51 @@
+POST http://127.0.0.1:8080/v1/decisions
+Content-Type: application/json
+
+{
+    "input": "My parcel arrived three days late. The box was damaged, but customer support quickly offered a replacement.",
+    "questions": [
+        {
+            "type": "predicate",
+            "name": "replacement_offered",
+            "instructions": "Was the customer offered a replacement?"
+        },
+        {
+            "type": "choice",
+            "name": "main_topic",
+            "instructions": "Choose the main topic of this message.",
+            "choices": [
+                {
+                    "value": "billing",
+                    "description": "Payments, charges, or refunds"
+                },
+                {
+                    "value": "delivery",
+                    "description": "Shipping, parcels, or damaged deliveries"
+                },                
+                {
+                    "value": "technical_support",
+                    "description": "Software or device troubleshooting"
+                }
+            ]
+        },
+        {
+            "type": "score",
+            "name": "sentiment",
+            "instructions": "Rate the overall sentiment of the customer message.",
+            "levels": [
+                {
+                    "label": "negative",
+                    "description": "Mostly dissatisfaction"
+                },
+                {
+                    "label": "mixed",
+                    "description": "Both positive and negative experiences"
+                },
+                {
+                    "label": "positive",
+                    "description": "Mostly satisfaction"
+                }
+            ]
+        }
+    ]
+}

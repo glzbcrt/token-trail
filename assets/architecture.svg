@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1440" viewBox="0 0 1800 1440" role="img" aria-labelledby="title description">
+  <title id="title">Token Trail — inference and observability architecture</title>
+  <desc id="description">A user sends HTTP JSON requests to the native Windows inference server, which loads Qwen3-0.6B model assets and executes a shared transformer on an NVIDIA GPU. Task interfaces provide chat completions, logits and KV-cache inspection, embeddings, an experimental scalar head, and constrained decisions. The server emits ETW events to Model Monitor and NVTX annotations to NVIDIA Nsight Systems, which also captures CUDA activity.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#edf3fa"/>
+    </linearGradient>
+    <linearGradient id="server" x2="0.8" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f1f6fc"/>
+    </linearGradient>
+    <linearGradient id="accent">
+      <stop stop-color="#1596a3"/>
+      <stop offset="0.5" stop-color="#5987db"/>
+      <stop offset="1" stop-color="#9671d1"/>
+    </linearGradient>
+    <linearGradient id="gpu" x2="0.8" y2="1">
+      <stop stop-color="#f4faed"/>
+      <stop offset="1" stop-color="#e8f3ec"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#647fa3" opacity="0.1"/>
+    </pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#365174" flood-opacity="0.10"/>
+    </filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+      <path d="M1 1 8 5 1 9" fill="none" stroke="#627b9a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="cyanArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1 8 5 1 9" fill="none" stroke="#087e8b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="purpleArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M1 1 8 5 1 9" fill="none" stroke="#7650b2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #172b4d; }
+      .eyebrow { font-size: 13px; font-weight: 700; letter-spacing: 2.5px; fill: #52657c; }
+      .heading { font-size: 25px; font-weight: 650; }
+      .body { font-size: 17px; fill: #40556f; }
+      .small { font-size: 15px; fill: #52657c; }
+      .code { font-family: Consolas, "Courier New", monospace; font-size: 16px; fill: #254b78; }
+      .cyan { fill: #087580; }
+      .purple { fill: #7046a8; }
+      .green { fill: #416c24; }
+      .edge { fill: none; stroke: #627b9a; stroke-width: 2.5; stroke-linejoin: round; }
+      .etw { fill: none; stroke: #087e8b; stroke-width: 2.5; }
+      .nvtx { fill: none; stroke: #7650b2; stroke-width: 2.5; }
+      .card { fill: #ffffff; stroke: #c6d3e2; stroke-width: 1.2; }
+      .head { fill: #f7faff; stroke: #c5d5e8; stroke-width: 1.2; }
+      .pill { font-size: 12px; font-weight: 700; letter-spacing: 1px; }
+    </style>
+  </defs>
+
+  <rect width="1800" height="1440" rx="28" fill="url(#background)"/>
+  <rect width="1800" height="1440" rx="28" fill="url(#grid)"/>
+  <rect x="60" y="58" width="52" height="6" rx="3" fill="url(#accent)"/>
+  <text x="60" y="112" font-size="46" font-weight="700" letter-spacing="-1">Token Trail</text>
+  <text x="347" y="111" font-size="30" fill="#52657c">/</text>
+  <text x="381" y="111" font-size="32" font-weight="400">From request to insight</text>
+  <text x="60" y="151" font-size="19" fill="#52657c">An educational language model inference server · Windows · C / CUDA · End-to-end observability</text>
+  <path d="M60 181H1740" stroke="#ccd8e6"/>
+
+  <!-- Model assets -->
+  <g filter="url(#shadow)">
+    <rect class="card" x="60" y="235" width="290" height="210" rx="20"/>
+    <rect x="80" y="257" width="40" height="40" rx="12" fill="#e8f0fd"/>
+    <path d="m100 265 12 7-12 7-12-7Zm-12 15 12 7 12-7m-24 8 12 7 12-7" fill="none" stroke="#416cae" stroke-width="1.8"/>
+    <text class="eyebrow" x="134" y="282">MODEL ASSETS</text>
+    <text class="heading" x="82" y="333">Qwen3-0.6B</text>
+    <text class="body" x="82" y="367">Weights + tokenizer + config</text>
+    <text class="code" x="82" y="404" font-size="14">models\Qwen3-0.6B</text>
+    <text class="small" x="82" y="426">Pinned, local model files</text>
+  </g>
+  <path class="edge" d="M350 335H440" marker-end="url(#arrow)"/>
+  <text class="small" x="395" y="310" text-anchor="middle">load</text>
+
+  <!-- User and HTTP request / response -->
+  <g filter="url(#shadow)">
+    <rect class="card" x="60" y="555" width="290" height="230" rx="20"/>
+    <circle cx="100" cy="596" r="12" fill="none" stroke="#416cae" stroke-width="2"/>
+    <path d="M80 629c0-23 40-23 40 0" fill="none" stroke="#416cae" stroke-width="2"/>
+    <text class="eyebrow" x="137" y="607">CLIENT</text>
+    <text class="heading" x="82" y="670">User / application</text>
+    <text class="body" x="82" y="705">HTTP requests with JSON</text>
+    <text class="small" x="82" y="739">REST client · script · application</text>
+    <text class="small" x="82" y="762">Receives generated or scored results</text>
+  </g>
+  <path class="edge" d="M350 609H440" marker-end="url(#arrow)"/>
+  <text class="small" x="395" y="588" text-anchor="middle">request</text>
+  <path class="edge" d="M440 727H350" marker-end="url(#arrow)"/>
+  <text class="small" x="395" y="754" text-anchor="middle">JSON</text>
+
+  <!-- Native inference server and logical task interfaces -->
+  <g filter="url(#shadow)">
+    <rect x="440" y="220" width="820" height="725" rx="24" fill="url(#server)" stroke="#9ab4d1" stroke-width="1.5"/>
+    <path d="M466 221H1234" stroke="url(#accent)" stroke-width="3" stroke-linecap="round"/>
+    <text class="eyebrow cyan" x="475" y="260">NATIVE WINDOWS PROCESS</text>
+    <text x="475" y="300" font-size="31" font-weight="650">Inference server</text>
+    <rect x="1050" y="266" width="173" height="32" rx="16" fill="#e4edf9"/>
+    <text x="1136" y="287" class="code" text-anchor="middle" font-size="14">token-trail.exe</text>
+    <rect x="475" y="325" width="750" height="59" rx="12" fill="#edf3fb" stroke="#c5d5e8"/>
+    <text class="body" x="850" y="350" text-anchor="middle">CivetWeb HTTP → validation → prompt / tokenization → shared decoder</text>
+    <text class="small" x="850" y="372" text-anchor="middle">One inference request at a time · resident prefix / KV-cache reuse</text>
+    <text class="eyebrow" x="475" y="414">TASK HEADS &amp; ENDPOINTS</text>
+
+    <rect class="head" x="475" y="434" width="364" height="190" rx="15"/>
+    <rect x="493" y="452" width="40" height="27" rx="8" fill="#dceff2"/>
+    <text class="pill cyan" x="513" y="470" text-anchor="middle">LM</text>
+    <text x="546" y="473" font-size="21" font-weight="650">Generation &amp; inspection</text>
+    <text class="code" x="495" y="509">POST /v1/chat/completions</text>
+    <text class="code" x="495" y="537">POST /v1/chat/logits</text>
+    <text class="code" x="495" y="565">POST /v1/chat/kv-cache</text>
+    <text class="small" x="495" y="601">Tied vocabulary head · CPU sampling</text>
+
+    <rect class="head" x="861" y="434" width="364" height="190" rx="15"/>
+    <rect x="879" y="452" width="40" height="27" rx="8" fill="#ece5f8"/>
+    <text class="pill purple" x="899" y="470" text-anchor="middle">D</text>
+    <text x="932" y="473" font-size="21" font-weight="650">Decisions</text>
+    <text class="code" x="881" y="509">POST /v1/decisions</text>
+    <text class="body" x="881" y="543">Predicate · choice · rubric score</text>
+    <text class="small" x="881" y="573">Constrained labels reuse the LM head</text>
+    <text class="small purple" x="881" y="601">Experimental · not a trained classifier</text>
+
+    <rect class="head" x="475" y="644" width="364" height="166" rx="15"/>
+    <rect x="493" y="662" width="40" height="27" rx="8" fill="#dceff2"/>
+    <text class="pill cyan" x="513" y="680" text-anchor="middle">E</text>
+    <text x="546" y="683" font-size="21" font-weight="650">Text embedding</text>
+    <text class="code" x="495" y="720">POST /v1/embeddings</text>
+    <text class="body" x="495" y="754">Final-token hidden-state vector</text>
+    <text class="small" x="495" y="787">Experimental · no trained pooling head</text>
+
+    <rect class="head" x="861" y="644" width="364" height="166" rx="15"/>
+    <rect x="879" y="662" width="40" height="27" rx="8" fill="#ece5f8"/>
+    <text class="pill purple" x="899" y="680" text-anchor="middle">S</text>
+    <text x="932" y="683" font-size="21" font-weight="650">Scalar head</text>
+    <text class="code" x="881" y="720">POST /v1/score</text>
+    <text class="body" x="881" y="754">Hidden state → scalar projection</text>
+    <text class="small purple" x="881" y="787">Untrained demo · not a reward model</text>
+
+    <path d="M475 834H1225" stroke="#c9d8e8"/>
+    <text class="code" x="475" y="864">GET /health</text>
+    <text class="small" x="680" y="864">Liveness · no GPU inference</text>
+    <text class="small" x="475" y="915">Instrumentation spans model loading, requests, prefill, decode, heads and cache activity.</text>
+  </g>
+
+  <!-- GPU execution -->
+  <path class="edge" d="M1260 490H1370" marker-end="url(#arrow)"/>
+  <text class="small" x="1315" y="467" text-anchor="middle">CUDA</text>
+  <path class="edge" d="M1370 584H1260" marker-end="url(#arrow)"/>
+  <text class="small" x="1315" y="610" text-anchor="middle">results</text>
+  <g filter="url(#shadow)">
+    <rect x="1370" y="360" width="370" height="370" rx="22" fill="url(#gpu)" stroke="#a7c7ac" stroke-width="1.3"/>
+    <rect x="1396" y="386" width="45" height="45" rx="10" fill="#e0edce"/>
+    <rect x="1407" y="397" width="23" height="23" rx="3" fill="none" stroke="#416c24" stroke-width="1.8"/>
+    <path d="M1413 390v7m11-7v7m-11 23v7m11-7v7m-24-24h7m-7 11h7m23-11h7m-7 11h7" stroke="#416c24" stroke-width="1.5"/>
+    <text class="eyebrow green" x="1455" y="414">ACCELERATOR</text>
+    <text x="1396" y="469" font-size="29" font-weight="650">NVIDIA GPU</text>
+    <text class="body" x="1396" y="508">FP32 transformer execution</text>
+    <path d="M1396 529H1714" stroke="#bfd6bb"/>
+    <text class="body" x="1396" y="562">Prefill + autoregressive decode</text>
+    <text class="body" x="1396" y="598">Attention + resident KV cache</text>
+    <text class="body" x="1396" y="634">Hidden states + head projections</text>
+    <rect x="1396" y="663" width="318" height="38" rx="9" fill="#dfeddb"/>
+    <text class="small green" x="1555" y="688" text-anchor="middle">Shared compute across task interfaces</text>
+  </g>
+
+  <!-- Separate observability lanes -->
+  <text class="eyebrow" x="60" y="1018">OBSERVABILITY</text>
+  <text class="small" x="60" y="1048">One execution.</text>
+  <text class="small" x="60" y="1073">Two complementary views.</text>
+  <path class="etw" d="M655 945V1035" marker-end="url(#cyanArrow)"/>
+  <text class="small cyan" x="675" y="993">emits structured events</text>
+  <path class="nvtx" d="M1040 945V1035" marker-end="url(#purpleArrow)"/>
+  <text class="small purple" x="1060" y="993">emits ranges + markers</text>
+
+  <rect x="440" y="1035" width="430" height="96" rx="16" fill="#e1f3f5" stroke="#94c9ce"/>
+  <text class="heading cyan" x="465" y="1074">ETW</text>
+  <text class="code" x="549" y="1073">TokenTrail.Engine</text>
+  <text class="small" x="465" y="1105">Windows Event Tracing · correlated activities + payloads</text>
+  <path class="etw" d="M655 1131V1191" marker-end="url(#cyanArrow)"/>
+  <text class="small cyan" x="674" y="1168">live session / recorded .etl</text>
+
+  <rect x="950" y="1035" width="430" height="96" rx="16" fill="#eee8fa" stroke="#b9a3d8"/>
+  <text class="heading purple" x="975" y="1074">NVTX</text>
+  <text class="body" x="1071" y="1073">Application annotations</text>
+  <text class="small" x="975" y="1105">CPU-side ranges / marks around inference operations</text>
+  <path class="nvtx" d="M1165 1131V1191" marker-end="url(#purpleArrow)"/>
+  <text class="small purple" x="1184" y="1168">profiler capture</text>
+
+  <g filter="url(#shadow)">
+    <rect class="card" x="440" y="1191" width="430" height="164" rx="20"/>
+    <rect x="462" y="1214" width="6" height="28" rx="3" fill="#087e8b"/>
+    <text class="heading" x="481" y="1236">Model Monitor</text>
+    <text class="body" x="464" y="1271">Requests · tokens · heads · cache reconstruction</text>
+    <text class="small" x="464" y="1303">C# / WPF · receives ETW events independently</text>
+    <text class="small cyan" x="464" y="1330">Semantic view: what happened, and with which values?</text>
+    <rect class="card" x="950" y="1191" width="430" height="164" rx="20"/>
+    <rect x="972" y="1214" width="6" height="28" rx="3" fill="#7650b2"/>
+    <text class="heading" x="991" y="1236">NVIDIA Nsight Systems</text>
+    <text class="body" x="974" y="1271">NVTX ranges + CUDA activity on one timeline</text>
+    <text class="small" x="974" y="1303">Capture CUDA and NVTX to correlate CPU / GPU work</text>
+    <text class="small purple" x="974" y="1330">Performance view: where was the execution time spent?</text>
+  </g>
+  <path class="edge" d="M1555 730V1273H1380" stroke-dasharray="7 7" marker-end="url(#arrow)"/>
+  <rect x="1436" y="921" width="239" height="91" rx="12" fill="#f7faff" stroke="#c6d3e2"/>
+  <text class="body" x="1555" y="951" text-anchor="middle">CUDA activity capture</text>
+  <text class="small" x="1555" y="976" text-anchor="middle">Kernels · copies · synchronization</text>
+  <text class="small" x="1555" y="998" text-anchor="middle">Separate from NVTX annotations</text>
+
+  <path d="M60 1386H1740" stroke="#ccd8e6"/>
+  <text class="small" x="60" y="1416">TOKEN TRAIL</text>
+  <text class="small" x="1740" y="1416" text-anchor="end">Local inference. Explicit data flow. Observable execution.</text>
+</svg>

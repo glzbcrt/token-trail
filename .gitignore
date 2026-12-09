@@ -1,0 +1,12 @@
+.vs/
+out/
+**/bin/
+**/obj/
+**/TestResults/
+models/
+__pycache__/
+*.pyc
+*.vcxproj.user
+*.etl
+*.nsys-rep
+*.sqlite

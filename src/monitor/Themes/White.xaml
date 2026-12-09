@@ -1,0 +1,19 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="PageBrush" Color="#F3F4F6"/>
+  <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="InsetBrush" Color="#F5F5F5"/>
+  <SolidColorBrush x:Key="TextBrush" Color="#171717"/>
+  <SolidColorBrush x:Key="MutedBrush" Color="#606060"/>
+  <SolidColorBrush x:Key="StrokeBrush" Color="#DADADA"/>
+  <SolidColorBrush x:Key="SelectionBrush" Color="#E4E4E7"/>
+  <SolidColorBrush x:Key="WarningBrush" Color="#855100"/>
+  <SolidColorBrush x:Key="SuccessBrush" Color="#E6F4EA"/>
+  <SolidColorBrush x:Key="SuccessTextBrush" Color="#14532D"/>
+  <SolidColorBrush x:Key="FolderIconBrush" Color="#B45309"/>
+  <SolidColorBrush x:Key="PlayIconBrush" Color="#4ADE80"/>
+  <SolidColorBrush x:Key="StopIconBrush" Color="#B91C1C"/>
+  <SolidColorBrush x:Key="RequestsIconBrush" Color="#2563EB"/>
+  <SolidColorBrush x:Key="InspectIconBrush" Color="#7C3AED"/>
+  <SolidColorBrush x:Key="TokenIconBrush" Color="#0F766E"/>
+</ResourceDictionary>

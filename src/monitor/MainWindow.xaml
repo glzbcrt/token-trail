@@ -1,0 +1,331 @@
+<Window x:Class="TokenTrail.ModelMonitor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Token Trail - Model Monitor" Width="1450" Height="1050" MinWidth="1080" MinHeight="800"
+        Style="{StaticResource {x:Type Window}}" UseLayoutRounding="True" WindowState="Maximized">
+  <DockPanel Margin="20">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <StackPanel x:Name="CaptureToolbar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="OpenButton" Click="OpenFile" AutomationProperties.Name="Open .etl">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource FolderIcon}"/>
+            <TextBlock Text="Open .etl" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="LiveButton" Click="StartLive" Style="{StaticResource PrimaryButton}" AutomationProperties.Name="Start live">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource PlayIcon}" Stroke="{DynamicResource PlayIconBrush}"/>
+            <TextBlock Text="Start live" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="StopButton" Click="StopCapture" IsEnabled="False" AutomationProperties.Name="Stop">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource StopIcon}" Stroke="{DynamicResource StopIconBrush}"/>
+            <TextBlock Text="Stop" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="CaptureOptionsButton" Click="OpenCaptureOptions" AutomationProperties.Name="Capture options"
+                ToolTip="Configure recording and sensitive capture categories before starting live capture.">
+          <Button.ContextMenu>
+            <ContextMenu x:Name="CaptureOptionsMenu" Placement="Bottom"
+                         Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}">
+              <MenuItem x:Name="RecordFile" Header="Save capture to .etl" IsCheckable="True"
+                        StaysOpenOnClick="True" IsChecked="False"/>
+              <Separator/>
+              <MenuItem x:Name="Detailed" Header="Token / head / KV diagnostics" IsCheckable="True"
+                        StaysOpenOnClick="True" IsChecked="True"
+                        ToolTip="Sampling, candidates, head outputs, and one cache-entry/use event per token across all layers. Large prompts produce many events. Derived outputs and token IDs can reveal input information."/>
+              <MenuItem x:Name="TokenText" Header="Token bytes (sensitive)" IsCheckable="True"
+                        StaysOpenOnClick="True" IsChecked="True"
+                        ToolTip="Selected/candidate token bytes and exact generated-token bytes for KV-cache context reconstruction."/>
+              <MenuItem x:Name="CapturePrompt" Header="Rendered prompt / input (sensitive)" IsCheckable="True"
+                        StaysOpenOnClick="True" IsChecked="True"
+                        ToolTip="Capture prompts, head inputs, decision evidence, question definitions and rendered question prompts. Each text material and each question's combined KV text mapping is capped at 262,144 bytes. Sensitive content."/>
+              <MenuItem x:Name="CaptureFileIo" Header="Windows File I/O (sensitive)" IsCheckable="True"
+                        StaysOpenOnClick="True" IsChecked="True"
+                        ToolTip="System-wide file tracing is on by default. Select a LOAD row to see model-file opens and reads alongside tensor events. Paths can contain sensitive information."/>
+            </ContextMenu>
+          </Button.ContextMenu>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Capture options" VerticalAlignment="Center"/>
+            <Path Data="M0,0 L4,4 8,0" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.5"
+                  Width="8" Height="4" Margin="12,0,0,0" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="HelpButton" Content="Help" Click="ShowHelp"
+                Margin="0" ToolTip="Read the ETW reference"/>
+      </StackPanel>
+      <Border Background="Transparent" Padding="4" HorizontalAlignment="Left">
+        <Image x:Name="BrandLogo" Width="240" Height="80" Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Token Trail">
+          <Image.Source>
+            <BitmapImage UriSource="Assets/logo.png" DecodePixelWidth="480"/>
+          </Image.Source>
+        </Image>
+      </Border>
+    </DockPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="2,10,2,0">
+      <TextBlock x:Name="CaptureStatus" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"
+                 Text="Open a trace or start live capture. Live capture needs Windows tracing permissions; prompts, token bytes and system-wide file tracing are enabled by default."/>
+      <TextBlock x:Name="RetentionStatus" Margin="0,4,0,0" FontSize="11"
+                 TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+    </StackPanel>
+    <Grid x:Name="InferenceWorkspace" AutomationProperties.Name="Inference workspace">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="2*"/>
+        <RowDefinition Height="12"/>
+        <RowDefinition Height="7*"/>
+      </Grid.RowDefinitions>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="2*" MinWidth="320"/>
+        <ColumnDefinition Width="12"/>
+        <ColumnDefinition Width="3*" MinWidth="420"/>
+      </Grid.ColumnDefinitions>
+      <GroupBox x:Name="RequestsPanel" Grid.ColumnSpan="3" AutomationProperties.Name="Requests and server lifecycle">
+        <GroupBox.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource RequestsIcon}" Width="22" Height="22"
+                  Stroke="{DynamicResource RequestsIconBrush}"/>
+            <TextBlock Text="01   REQUESTS &amp; SERVER LIFECYCLE" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </GroupBox.Header>
+        <DataGrid x:Name="RequestsGrid" SelectionChanged="RequestSelected" PreviewKeyDown="NavigateRecords"
+                  ScrollViewer.HorizontalScrollBarVisibility="Visible">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="UTC arrival / first seen" Binding="{Binding FirstSeen, StringFormat=yyyy-MM-dd HH:mm:ss.fff}" Width="185" MinWidth="185"/>
+            <DataGridTextColumn Header="PID" Binding="{Binding ProcessId}" Width="60" MinWidth="60"/>
+            <DataGridTextColumn Header="Method" Binding="{Binding Method}" Width="80" MinWidth="80"/>
+            <DataGridTextColumn Header="Path" Binding="{Binding Path}" Width="*" MinWidth="260"/>
+            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="210" MinWidth="210"/>
+            <DataGridTextColumn Header="ms" Binding="{Binding Duration}" Width="90" MinWidth="90"/>
+            <DataGridTextColumn Header="Input" Binding="{Binding PromptTokens}" Width="65" MinWidth="65"/>
+            <DataGridTextColumn Header="Output" Binding="{Binding OutputTokens}" Width="65" MinWidth="65"/>
+            <DataGridTextColumn Header="TTFT ms" Binding="{Binding FirstTokenMs}" Width="90" MinWidth="90"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </GroupBox>
+      <GridSplitter Grid.Row="1" Grid.ColumnSpan="3" Height="12" HorizontalAlignment="Stretch" ResizeDirection="Rows"/>
+      <GroupBox x:Name="RequestInspectorPanel" Grid.Row="2" AutomationProperties.Name="Request inspector">
+        <GroupBox.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource InspectIcon}" Width="22" Height="22"
+                  Stroke="{DynamicResource InspectIconBrush}"/>
+            <TextBlock Text="02   REQUEST INSPECTOR" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </GroupBox.Header>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" x:Name="RequestWarning" Foreground="{DynamicResource WarningBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+          <TextBlock DockPanel.Dock="Top" x:Name="FileIoStatus" Foreground="{DynamicResource MutedBrush}"
+                     Margin="0,0,0,8" TextWrapping="Wrap" Visibility="Collapsed"/>
+          <TabControl x:Name="DetailsTabs">
+          <TabItem Header="Events">
+        <DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock x:Name="EventFilterCount" DockPanel.Dock="Right" Margin="10,0,0,0"
+                       VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedBrush}"
+                       ToolTip="Visible events / total events for the selected row"/>
+            <Button x:Name="EventFilterButton" Click="OpenEventFilter" Margin="0" Padding="12,7"
+                    AutomationProperties.Name="Filter event types"
+                    ToolTip="Choose which event types to display. Capture and retained data are unchanged.">
+              <Button.ContextMenu>
+                <ContextMenu x:Name="EventFilterMenu" Opened="EventFilterOpened" Placement="Bottom"
+                             MinWidth="240" MaxHeight="360"
+                             Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}">
+                  <MenuItem Header="Select all" Click="SelectAllEvents" StaysOpenOnClick="True"/>
+                  <MenuItem Header="Clear selection" Click="ClearEventSelection" StaysOpenOnClick="True"/>
+                  <Separator/>
+                </ContextMenu>
+              </Button.ContextMenu>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="EventFilterLabel" Text="All events" VerticalAlignment="Center"/>
+                <Path Data="M0,0 L4,4 8,0" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.5"
+                      Width="8" Height="4" Margin="12,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+          </DockPanel>
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="2*"/>
+            <RowDefinition Height="*"/>
+          </Grid.RowDefinitions>
+          <DataGrid x:Name="EventsGrid" SelectionChanged="EventSelected" PreviewKeyDown="NavigateRecords"
+                    ScrollViewer.HorizontalScrollBarVisibility="Visible">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Trace ms" Binding="{Binding RelativeMs, StringFormat=F3}" Width="100" MinWidth="100"/>
+              <DataGridTextColumn Header="Event" Binding="{Binding Name}" Width="180" MinWidth="180"/>
+              <DataGridTextColumn Header="Thread" Binding="{Binding ThreadId}" Width="70" MinWidth="70"/>
+              <DataGridTextColumn Header="Properties" Binding="{Binding Details}" Width="*" MinWidth="320"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          <TabControl x:Name="EventDetailsTabs" Grid.Row="1" Margin="0,8,0,0" SelectedIndex="1" Padding="0,6,0,0"
+                      AutomationProperties.Name="Event details">
+            <TabItem Header="General">
+              <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                      BorderThickness="1" CornerRadius="7">
+                <RichTextBox x:Name="GeneralDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                             SelectionBrush="{DynamicResource SelectionBrush}"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Selected event general properties">
+                  <FlowDocument PagePadding="10" FontFamily="Segoe UI" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                </RichTextBox>
+              </Border>
+            </TabItem>
+            <TabItem Header="Event">
+              <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                      BorderThickness="1" CornerRadius="7">
+                <RichTextBox x:Name="EventDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                             SelectionBrush="{DynamicResource SelectionBrush}"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Selected event-specific details">
+                  <FlowDocument PagePadding="10" FontFamily="Segoe UI" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                </RichTextBox>
+              </Border>
+            </TabItem>
+          </TabControl>
+        </Grid>
+        </DockPanel>
+          </TabItem>
+          <TabItem x:Name="PromptTab" Header="Rendered prompt">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" x:Name="CopyPromptButton" Content="Copy prompt" Click="CopyPrompt" IsEnabled="False"
+                        ToolTip="Copy the displayed prompt or input. Embedded NUL is escaped as \0." Margin="12,0,0,0"/>
+                <TextBlock x:Name="PromptStatus" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+              </DockPanel>
+              <TextBox x:Name="PromptText" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap"
+                       VerticalScrollBarVisibility="Auto" AcceptsReturn="True" SpellCheck.IsEnabled="False"
+                       AutomationProperties.Name="Rendered model prompt"/>
+            </DockPanel>
+          </TabItem>
+          </TabControl>
+        </DockPanel>
+      </GroupBox>
+      <GridSplitter Grid.Row="2" Grid.Column="1" Width="12" HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch" ResizeDirection="Columns"/>
+      <GroupBox x:Name="TokenSelectionPanel" Grid.Row="2" Grid.Column="2" AutomationProperties.Name="Token selection">
+        <GroupBox.Header>
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource MonitorIcon}" Data="{StaticResource TokenIcon}" Width="22" Height="22"
+                  Stroke="{DynamicResource TokenIconBrush}"/>
+            <TextBlock x:Name="OutputHeading" Text="03   TOKEN SELECTION" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"/>
+          </StackPanel>
+        </GroupBox.Header>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" x:Name="Settings" TextWrapping="Wrap" Margin="0,0,0,8" Foreground="{DynamicResource MutedBrush}"/>
+          <Grid>
+          <DockPanel x:Name="TokenOutputPanel">
+          <ListBox DockPanel.Dock="Top" x:Name="TokensList" Height="80" DisplayMemberPath="Display"
+                   SelectionChanged="TokenSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                   ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+          </ListBox>
+          <Grid Margin="0,4,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="2*"/>
+              <ColumnDefinition Width="12"/>
+              <ColumnDefinition Width="5*"/>
+            </Grid.ColumnDefinitions>
+          <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
+                  BorderThickness="1" CornerRadius="7">
+            <RichTextBox x:Name="SelectionDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                         SelectionBrush="{DynamicResource SelectionBrush}"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="Selected token details">
+              <FlowDocument PagePadding="10" FontFamily="Segoe UI" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+            </RichTextBox>
+          </Border>
+          <GridSplitter Grid.Column="1" Width="12" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns"/>
+          <DockPanel Grid.Column="2">
+          <TextBlock DockPanel.Dock="Top" Text="RAW TOP 20  /  Not the full sampling distribution. The selected token can be outside this list."
+                     Margin="0,0,0,8" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
+          <DataGrid x:Name="CandidatesGrid">
+            <DataGrid.RowStyle>
+              <Style TargetType="DataGridRow">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Selected}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SuccessBrush}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+              <DataGridCheckBoxColumn Header="Selected" Binding="{Binding Selected}" Width="70"/>
+              <DataGridTextColumn Header="Rank" Binding="{Binding Rank}" Width="50"/>
+              <DataGridTextColumn Header="Token ID" Binding="{Binding TokenId}" Width="80"/>
+              <DataGridTextColumn Header="Text (UTF-8 preview)" Binding="{Binding Text}" Width="*"/>
+              <DataGridTextColumn Header="Exact bytes (hex)" Binding="{Binding Bytes}" Width="*"/>
+              <DataGridTextColumn Header="Raw logit" Binding="{Binding Logit}" Width="130"/>
+              <DataGridTextColumn Header="Raw probability" Binding="{Binding RawProbability}" Width="150"/>
+              <DataGridTextColumn Header="Sampling probability" Binding="{Binding SamplingProbability, TargetNullValue='not captured / not applied'}" Width="170"/>
+            </DataGrid.Columns>
+          </DataGrid>
+          </DockPanel>
+          </Grid>
+          </DockPanel>
+          <Grid x:Name="HeadOutputPanel" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="3*"/>
+              <ColumnDefinition Width="12"/>
+              <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="HeadDetailsBorder" Background="{DynamicResource InsetBrush}"
+                    BorderBrush="{DynamicResource StrokeBrush}" BorderThickness="1" CornerRadius="7">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Top" x:Name="HeadScalarPanel" Margin="10">
+                  <TextBlock Text="SCALAR SCORE / UNTRAINED DEMO" Foreground="{DynamicResource WarningBrush}"/>
+                  <TextBox x:Name="HeadScalarText" IsReadOnly="True" FontFamily="Consolas" FontSize="24"
+                           BorderThickness="0" Background="Transparent" AutomationProperties.Name="Scalar head value"/>
+                </StackPanel>
+                <RichTextBox x:Name="HeadDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                             SelectionBrush="{DynamicResource SelectionBrush}"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Text head configuration and output details">
+                  <FlowDocument PagePadding="10" FontFamily="Segoe UI" FontSize="12" Foreground="{DynamicResource TextBrush}"/>
+                </RichTextBox>
+              </DockPanel>
+            </Border>
+            <GridSplitter x:Name="HeadSplitter" Grid.Column="1" Width="12" HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch" ResizeDirection="Columns"/>
+            <DockPanel x:Name="HeadValuesPanel" Grid.Column="2">
+              <TextBlock DockPanel.Dock="Top" x:Name="HeadOutputStatus" Margin="0,0,0,8" TextWrapping="Wrap"
+                         Foreground="{DynamicResource MutedBrush}"/>
+              <DataGrid x:Name="HeadValuesGrid" PreviewKeyDown="NavigateRecords"
+                        ScrollViewer.HorizontalScrollBarVisibility="Visible" ClipboardCopyMode="IncludeHeader"
+                        AutomationProperties.Name="Embedding dimensions and values">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Dimension" Binding="{Binding Dimension}" Width="95" MinWidth="95"/>
+                  <DataGridTextColumn Header="Value (FP64)" Binding="{Binding Value, StringFormat=G17}" Width="*" MinWidth="190"/>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </Grid>
+          <DockPanel x:Name="DecisionOutputPanel" Visibility="Collapsed">
+            <ComboBox DockPanel.Dock="Top" x:Name="DecisionQuestions" DisplayMemberPath="Display"
+                      SelectionChanged="DecisionSelected" Margin="0,0,0,8"
+                      AutomationProperties.Name="Decision question"/>
+            <DataGrid DockPanel.Dock="Bottom" x:Name="DecisionCandidatesGrid" Height="190"
+                      PreviewKeyDown="NavigateRecords" ScrollViewer.HorizontalScrollBarVisibility="Visible"
+                      ClipboardCopyMode="IncludeHeader" AutomationProperties.Name="Decision label probabilities">
+              <DataGrid.Columns>
+                <DataGridCheckBoxColumn Header="Selected" Binding="{Binding Selected}" Width="70"/>
+                <DataGridTextColumn Header="Index" Binding="{Binding Index}" Width="60"/>
+                <DataGridTextColumn Header="Label token" Binding="{Binding AnswerToken}" Width="90"/>
+                <DataGridTextColumn Header="Token ID" Binding="{Binding TokenId}" Width="90"/>
+                <DataGridTextColumn Header="Logit" Binding="{Binding Logit, StringFormat=G17}" Width="150"/>
+                <DataGridTextColumn Header="Full-vocab probability" Binding="{Binding RawProbability, StringFormat=G17}" Width="175"/>
+                <DataGridTextColumn Header="Constrained probability" Binding="{Binding Probability, StringFormat=G17}" Width="180"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBox x:Name="DecisionDetails" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                     AutomationProperties.Name="Decision question details"/>
+          </DockPanel>
+          </Grid>
+        </DockPanel>
+      </GroupBox>
+    </Grid>
+  </DockPanel>
+</Window>

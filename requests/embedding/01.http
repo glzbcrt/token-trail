@@ -1,0 +1,6 @@
+POST http://127.0.0.1:8080/v1/embeddings
+Content-Type: application/json
+
+{
+    "input": "The capital of France is Paris."
+}

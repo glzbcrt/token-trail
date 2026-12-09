@@ -1,0 +1,15 @@
+POST http://127.0.0.1:8080/v1/chat/completions
+Content-Type: application/json
+
+{
+    "messages": [
+        {
+            "role": "user",
+            "content": "Qual é a capital do Brasil?"
+        }
+    ]
+    , "max_tokens": 20
+    , "enable_thinking": true
+    , "max_reasoning_tokens": 50
+    , "seed": 8
+}

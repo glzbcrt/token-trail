@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <LocalDebuggerCommandArgumentsHistory>--model-dir "W:\projects\token-trail\models\Qwen3-0.6B" --port 8080|</LocalDebuggerCommandArgumentsHistory>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='DebugCuda|x64'">
+    <LocalDebuggerCommandArgumentsHistory>--model-dir "W:\projects\token-trail\models\Qwen3-0.6B" --port 8080|</LocalDebuggerCommandArgumentsHistory>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <LocalDebuggerCommandArgumentsHistory>--model-dir "W:\projects\token-trail\models\Qwen3-0.6B" --port 8080|</LocalDebuggerCommandArgumentsHistory>
+  </PropertyGroup>
+</Project>

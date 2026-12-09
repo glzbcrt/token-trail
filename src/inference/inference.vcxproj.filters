@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="server">
+      <UniqueIdentifier>{DA7339F0-CE70-4CD9-BB61-8D215908FE25}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="sampling">
+      <UniqueIdentifier>{96D8ABAB-D89A-4929-A998-D2DCA6CE39AF}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="model">
+      <UniqueIdentifier>{447EB6B3-AD6C-49B0-BBEB-A85D6A3CC21B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="etw">
+      <UniqueIdentifier>{F6EA2CA4-99F5-4797-98D9-94042BD64791}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="tokenizer">
+      <UniqueIdentifier>{560D5B77-A0F2-40BF-96A7-22F098A12008}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="libs">
+      <UniqueIdentifier>{A0D23E60-B2CB-4B46-9D66-1EB509D09F18}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="libs\cjson">
+      <UniqueIdentifier>{4EBB9ED5-421B-46C7-9875-E5599EB7EB05}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="libs\civetweb">
+      <UniqueIdentifier>{E4A5D92E-B83C-45AA-9558-65121934F061}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="libs\oniguruma">
+      <UniqueIdentifier>{51CE266E-0893-4AB8-B655-5462CAEF086B}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="libs\utf8proc">
+      <UniqueIdentifier>{5F214A99-81B8-423A-8E42-0920E4E80EA9}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="server.c">
+      <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="model.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="tokenizer.c">
+      <Filter>tokenizer</Filter>
+    </ClCompile>
+    <ClCompile Include="block.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="inference.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="chat.c">
+      <Filter>tokenizer</Filter>
+    </ClCompile>
+    <ClCompile Include="sampler.c">
+      <Filter>sampling</Filter>
+    </ClCompile>
+    <ClCompile Include="json_input.c">
+      <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="json_output.c">
+      <Filter>server</Filter>
+    </ClCompile>
+    <ClCompile Include="generation.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="text_heads.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="decisions.c">
+      <Filter>model</Filter>
+    </ClCompile>
+    <ClCompile Include="etw.c">
+      <Filter>etw</Filter>
+    </ClCompile>
+    <CudaCompile Include="embedding.cu">
+      <Filter>model</Filter>
+    </CudaCompile>
+    <CudaCompile Include="transformer.cu">
+      <Filter>model</Filter>
+    </CudaCompile>
+    <ClInclude Include="block.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="chat.h">
+      <Filter>tokenizer</Filter>
+    </ClInclude>
+    <ClInclude Include="constants.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="embedding.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="etw.h">
+      <Filter>etw</Filter>
+    </ClInclude>
+    <ClInclude Include="cache_trace.h">
+      <Filter>etw</Filter>
+    </ClInclude>
+    <ClInclude Include="generation.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="text_heads.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="decisions.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="inference.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="json_input.h">
+      <Filter>server</Filter>
+    </ClInclude>
+    <ClInclude Include="json_output.h">
+      <Filter>server</Filter>
+    </ClInclude>
+    <ClInclude Include="model.h">
+      <Filter>model</Filter>
+    </ClInclude>
+    <ClInclude Include="profiling.h">
+      <Filter>etw</Filter>
+    </ClInclude>
+    <ClInclude Include="sampler.h">
+      <Filter>sampling</Filter>
+    </ClInclude>
+    <ClInclude Include="tokenizer.h">
+      <Filter>tokenizer</Filter>
+    </ClInclude>
+    <ClInclude Include="windows_utf8.h">
+      <Filter>server</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\vendor\cjson\cJSON.c">
+      <Filter>libs\cjson</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\utf8proc\utf8proc.c">
+      <Filter>libs\utf8proc</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\civetweb\src\civetweb.c">
+      <Filter>libs\civetweb</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regerror.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regparse.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regext.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regcomp.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regexec.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\reggnu.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regenc.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regsyntax.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regtrav.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\regversion.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\st.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\onig_init.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\ascii.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf8.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf16_be.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf16_le.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf32_be.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\utf32_le.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_jp.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\sjis.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_1.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_2.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_3.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_4.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_5.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_6.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_7.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_8.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_9.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_10.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_11.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_13.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_14.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_15.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\iso8859_16.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_tw.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_kr.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\big5.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\gb18030.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\koi8_r.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\cp1251.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\euc_jp_prop.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\sjis_prop.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_unfold_key.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold1_key.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold2_key.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClCompile Include="..\vendor\oniguruma\src\unicode_fold3_key.c">
+      <Filter>libs\oniguruma</Filter>
+    </ClCompile>
+    <ClInclude Include="..\vendor\cjson\cJSON.h">
+      <Filter>libs\cjson</Filter>
+    </ClInclude>
+    <ClInclude Include="..\vendor\utf8proc\utf8proc.h">
+      <Filter>libs\utf8proc</Filter>
+    </ClInclude>
+    <ClInclude Include="..\vendor\oniguruma\config.h">
+      <Filter>libs\oniguruma</Filter>
+    </ClInclude>
+    <ClInclude Include="..\vendor\oniguruma\src\oniguruma.h">
+      <Filter>libs\oniguruma</Filter>
+    </ClInclude>
+    <ClInclude Include="..\vendor\civetweb\include\civetweb.h">
+      <Filter>libs\civetweb</Filter>
+    </ClInclude>
+    <None Include="..\vendor\utf8proc\utf8proc_data.c">
+      <Filter>libs\utf8proc</Filter>
+    </None>
+    <None Include="..\vendor\cjson\LICENSE">
+      <Filter>libs\cjson</Filter>
+    </None>
+    <None Include="..\vendor\utf8proc\LICENSE.md">
+      <Filter>libs\utf8proc</Filter>
+    </None>
+    <None Include="..\vendor\oniguruma\COPYING">
+      <Filter>libs\oniguruma</Filter>
+    </None>
+    <None Include="..\vendor\civetweb\LICENSE.md">
+      <Filter>libs\civetweb</Filter>
+    </None>
+    <None Include="..\vendor\civetweb\patches\civetweb-read-deadlines.patch">
+      <Filter>libs\civetweb</Filter>
+    </None>
+    <None Include="..\..\README.md" />
+    <None Include="..\..\THIRD_PARTY_NOTICES.md" />
+    <None Include="..\..\tools\prepare_assets.py">
+      <Filter>model</Filter>
+    </None>
+    <None Include="..\..\tests\test_server.py">
+      <Filter>server</Filter>
+    </None>
+  </ItemGroup>
+</Project>

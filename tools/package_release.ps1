@@ -39,7 +39,7 @@ try {
     Copy-Item -LiteralPath $server, $monitor -Destination $stage.FullName
     Get-ChildItem -LiteralPath $redist.FullName -Filter '*.dll' -File |
         Copy-Item -Destination $stage.FullName
-    foreach ($file in @('README.md', 'THIRD_PARTY_NOTICES.md', 'etw.html', 'nvtx.html')) {
+    foreach ($file in @('README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'etw.html', 'nvtx.html')) {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage.FullName
     }
     foreach ($directory in @('assets', 'docs', 'screenshots')) {
@@ -81,7 +81,7 @@ try {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
     try {
         foreach ($file in @('token-trail.exe', 'TokenTrail.ModelMonitor.exe', 'vcruntime140.dll',
-                'README.md', 'docs/README.md', 'screenshots/token-trail01.jpg')) {
+                'README.md', 'LICENSE', 'docs/README.md', 'screenshots/token-trail01.jpg')) {
             if (!$zip.GetEntry("$name/$file")) { throw "Release ZIP is missing $file." }
         }
         $executables = @($zip.Entries | Where-Object FullName -Like '*.exe')

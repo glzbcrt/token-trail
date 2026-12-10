@@ -5,6 +5,58 @@ namespace TokenTrail.ModelMonitor.Tests;
 
 public class TraceTests
 {
+    [Fact]
+    public void ThinkingMarkersAndContentAppearWithoutCapturingSensitiveTokenText()
+    {
+        var store = new TraceStore();
+        var activity = Guid.NewGuid();
+        foreach (var (index, id, kind) in new[] { (0, 151667, "start"), (1, 123, "content"), (2, 151668, "end") })
+            store.Add(Event("ThinkingToken", activity, fields:
+                [("OutputIndex", $"{index}"), ("TokenId", $"{id}"), ("Kind", kind),
+                 ("ReasoningTokens", $"{index + 1}"), ("Forced", $"{index == 2}")]));
+        var tokens = store.Requests[0].Tokens.Values.ToArray();
+        Assert.Equal(3, tokens.Length);
+        Assert.All(tokens, token => Assert.True(token.IsReasoning));
+        Assert.Contains("<think>", tokens[0].Display);
+        Assert.Contains("[thinking]", tokens[1].Display);
+        Assert.Equal("(text not captured)", tokens[1].TokenText(123));
+        Assert.Contains("</think>", tokens[2].Display);
+        Assert.Empty(tokens[2].Bytes(151668));
+        Assert.Contains("Reasoning tokens (including markers): 3", tokens[2].SelectionDetails);
+        Assert.Contains("Forced: True", tokens[2].SelectionDetails);
+        store.Add(Event("SamplingStop", activity, fields: [("OutputIndex", "3"), ("SelectedTokenId", "456")]));
+        Assert.False(store.Requests[0].Tokens[3].IsReasoning);
+        Assert.Contains("ThinkingToken", TraceEventCatalog.Groups["Thinking"]);
+    }
+
+    [Theory]
+    [InlineData(151667, "<think>")]
+    [InlineData(151668, "</think>")]
+    public void OlderTracesAlsoDisplayKnownThinkingMarkerNames(int id, string marker)
+    {
+        var token = new TokenStep(0) { SelectedId = id };
+        Assert.Contains(marker, token.Display);
+        Assert.Equal(marker, token.TokenText(id));
+    }
+
+    [Fact]
+    public void SummaryOnlyCapturesStillShowBothThinkingMarkers()
+    {
+        var store = new TraceStore();
+        var activity = Guid.NewGuid();
+        store.Add(Event("ThinkingStart", activity, fields:
+            [("OutputIndex", "0"), ("TokenId", "151667"), ("ReasoningTokens", "1")]));
+        store.Add(Event("ThinkingStop", activity, fields:
+            [("OutputIndex", "4"), ("TokenId", "151668"), ("ReasoningTokens", "5"), ("Completed", "True"),
+             ("Reason", "end_marker")]));
+        var tokens = store.Requests[0].Tokens;
+        Assert.Equal(2, tokens.Count);
+        Assert.Contains("<think>", tokens[0].Display);
+        Assert.Contains("</think>", tokens[4].Display);
+        Assert.Contains("Reasoning tokens (including markers): 5", tokens[4].SelectionDetails);
+        Assert.All(tokens.Values, token => Assert.True(token.IsReasoning));
+    }
+
     [Theory]
     [InlineData(0.0, "0.0")]
     [InlineData(1.0, "1.0")]
@@ -148,6 +200,56 @@ public class TraceTests
             [("Rank", $"{rank}"), ("TokenId", $"{rank}"), ("RawProbability", "0.001"),
              ("SamplingProbability", probability ?? ""), ("SamplerApplied", $"{applied}")]);
 
+    [Theory]
+    [InlineData("0.5", "3.25", true, 6.5)]
+    [InlineData("2", "-3.25", true, -1.625)]
+    [InlineData("1", "3.25", true, 3.25)]
+    [InlineData("0", "3.25", true, null)]
+    [InlineData("0.5", "3.25", false, null)]
+    [InlineData("", "3.25", true, null)]
+    [InlineData("-1", "3.25", true, null)]
+    [InlineData("NaN", "3.25", true, null)]
+    [InlineData("Infinity", "3.25", true, null)]
+    [InlineData("0.5", "", true, null)]
+    [InlineData("0.5", "NaN", true, null)]
+    [InlineData("0.5", "Infinity", true, null)]
+    [InlineData("1e-320", "3.25", true, null)]
+    public void CandidateLogitsUseCapturedTemperatureWithoutChangingRawValues(
+        string temperature, string raw, bool applied, double? expected)
+    {
+        var store = new TraceStore();
+        var activity = Guid.NewGuid();
+        store.Add(Event("GenerationStart", activity, fields: [("Temperature", temperature)]));
+        var candidate = Event("TokenCandidate", activity, fields:
+            [("OutputIndex", "0"), ("TokenId", "1"), ("Rank", "1"), ("RawLogit", raw),
+             ("RawProbability", "0.125"), ("SamplerApplied", $"{applied}")]);
+        store.Add(candidate);
+        var row = Assert.Single(store.Requests[0].Tokens[0].Rows);
+        Assert.Equal(expected, row.TemperatureLogit);
+        Assert.Equal(candidate.Number("RawLogit"), row.Logit);
+        Assert.Equal(0.125, row.RawProbability);
+    }
+
+    [Fact]
+    public void TemperatureLogitsRecoverWhenGenerationSettingsArriveLateAndStayRequestLocal()
+    {
+        var store = new TraceStore();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        foreach (var activity in new[] { first, second })
+            store.Add(Event("TokenCandidate", activity, fields:
+                [("OutputIndex", "0"), ("TokenId", "1"), ("Rank", "1"), ("RawLogit", "4"),
+                 ("SamplerApplied", "True")]));
+        var firstToken = store.Requests[0].Tokens[0];
+        var secondToken = store.Requests[1].Tokens[0];
+        Assert.Null(Assert.Single(firstToken.Rows).TemperatureLogit);
+        Assert.Null(Assert.Single(secondToken.Rows).TemperatureLogit);
+        store.Add(Event("GenerationStart", first, fields: [("Temperature", "0.5")]));
+        store.Add(Event("GenerationStart", second, fields: [("Temperature", "2")]));
+        Assert.Equal(8, Assert.Single(firstToken.Rows).TemperatureLogit);
+        Assert.Equal(2, Assert.Single(secondToken.Rows).TemperatureLogit);
+    }
+
     [Fact]
     public void CandidateIntervalsUseSamplingProbabilitiesInRawRankOrderWithoutRenormalizing()
     {
@@ -254,6 +356,118 @@ public class TraceTests
         Assert.Equal(uniform, token.Sampling.Get("UniformDraw"));
         Assert.Equal(uniform, Assert.Single(token.DetailSections.Single(section => section.Title == "Randomness")
             .Fields, field => field.Label == "Uniform").Value);
+    }
+
+    [Fact]
+    public void ClearingCompletedRequestsPreservesActiveHttpAndRemovesActivityAliases()
+    {
+        var store = new TraceStore(maxEventsPerRequest: 1);
+        var completed = Guid.NewGuid();
+        var child = Guid.NewGuid();
+        var running = Guid.NewGuid();
+        store.Add(Event("HttpRequestStart", completed));
+        store.Add(Event("GenerationStart", child, completed));
+        store.Add(Event("HttpRequestStop", completed));
+        store.Add(Event("HttpRequestStart", running));
+        store.Add(Event("GenerationStop", running));
+        var active = store.Requests[1];
+        store.ClearCompleted();
+        Assert.Same(active, Assert.Single(store.Requests));
+        Assert.Equal(active.Events.Count, store.EventCount);
+        Assert.Equal(0, store.EvictedRequests);
+        store.ClearCompleted();
+        Assert.Same(active, Assert.Single(store.Requests));
+        store.Add(Event("GenerationStart", child, completed));
+        Assert.Equal(2, store.Requests.Count);
+        Assert.Null(store.Requests[1].HttpStop);
+        Assert.False(store.Requests[1].IsCompleted);
+    }
+
+    [Theory]
+    [InlineData("GenerationStop")]
+    [InlineData("TextHeadStop")]
+    [InlineData("DecisionStop")]
+    [InlineData("ModelLoadStop")]
+    public void ClearingRemovesStandaloneCompletionsButPreservesOpenRows(string completion)
+    {
+        var store = new TraceStore();
+        var completed = Guid.NewGuid();
+        var active = Guid.NewGuid();
+        store.Add(Event(completion, completed));
+        store.Add(Event("GenerationStart", active));
+        store.ClearCompleted();
+        Assert.Equal(active, Assert.Single(store.Rows).ActivityId);
+        Assert.Equal(1, store.EventCount);
+        store.EndSource();
+        store.ClearCompleted();
+        Assert.Empty(store.Rows);
+        Assert.Equal(0, store.EventCount);
+        store.Add(Event("HttpRequestStart", Guid.NewGuid()));
+        Assert.False(Assert.Single(store.Rows).IsCompleted);
+    }
+
+    [Fact]
+    public void ClearingReleasesEvictedLoadSummariesAndFileHistoryButPreservesActiveLoads()
+    {
+        var store = new TraceStore(maxRequests: 1, maxFileOperations: 2);
+        var completed = Guid.NewGuid();
+        var active = Guid.NewGuid();
+        store.Add(Event("ModelLoadStart", completed, fields: [("WeightsPath", @"C:\completed.safetensors")]));
+        store.Add(Event("ModelLoadStop", completed));
+        store.Add(Event("FileRead", Guid.Empty, fields: [("FileName", @"C:\completed.safetensors")]) with { IsFileIo = true });
+        store.Add(Event("ModelLoadStart", active, fields: [("WeightsPath", @"C:\active.safetensors")]));
+        var activeLoad = store.Requests[0];
+        store.Add(Event("FileRead", Guid.Empty, fields: [("FileName", @"C:\active.safetensors")]) with { IsFileIo = true });
+        store.Add(Event("FileRead", Guid.Empty, fields: [("FileName", @"C:\unrelated.log")]) with { IsFileIo = true });
+        Assert.Equal(2, store.Rows.Count());
+        store.ClearCompleted();
+        Assert.Same(activeLoad, Assert.Single(store.Rows));
+        Assert.Equal(@"C:\active.safetensors", Assert.Single(store.FileIo.ModelOperations).Path);
+        Assert.Equal(@"C:\active.safetensors", Assert.Single(store.FileIo.Operations).Path);
+        store.Add(Event("ModelLoadStop", active));
+        store.ClearCompleted();
+        Assert.Empty(store.Rows);
+        Assert.Empty(store.FileIo.ModelOperations);
+        Assert.Empty(store.FileIo.Operations);
+        Assert.False(store.FileIo.HasModelPaths);
+        store.Add(Event("FileRead", Guid.Empty, fields: [("FileName", @"C:\completed.safetensors")]) with { IsFileIo = true });
+        Assert.Empty(store.FileIo.ModelOperations);
+        store.Add(Event("ModelLoadStart", Guid.NewGuid(), fields: [("WeightsPath", @"C:\completed.safetensors")]));
+        Assert.Single(store.FileIo.ModelOperations);
+    }
+
+    [Fact]
+    public void ClearingMakesCompletedPayloadsEligibleForCollection()
+    {
+        var store = new TraceStore();
+        var references = AddAndClearPayloads(store);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.All(references, reference => Assert.False(reference.IsAlive));
+        GC.KeepAlive(store);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference[] AddAndClearPayloads(TraceStore store)
+    {
+        var http = Guid.NewGuid();
+        var generation = Guid.NewGuid();
+        store.Add(Event("HttpRequestStart", http));
+        store.Add(Event("SamplingStop", generation, http, fields: [("OutputIndex", "0"), ("SelectedTokenId", "2")]));
+        store.Add(Event("HttpRequestStop", http));
+        var load = Guid.NewGuid();
+        store.Add(Event("ModelLoadStart", load, fields: [("WeightsPath", @"C:\model.safetensors")]));
+        store.Add(Event("FileRead", Guid.Empty, fields: [("FileName", @"C:\model.safetensors")]) with { IsFileIo = true });
+        store.Add(Event("ModelLoadStop", load));
+        WeakReference[] references =
+        [
+            new(store.Requests[0]), new(store.Requests[0].Tokens[0]),
+            new(store.Requests[0].Events[1]), new(store.Requests[1]),
+            new(store.FileIo.ModelOperations[0])
+        ];
+        store.ClearCompleted();
+        return references;
     }
 
     [Fact]

@@ -140,14 +140,7 @@ public partial class MainWindow : Window
         }
         input.PollLoss();
         CaptureStatus.Text = input.State;
-        RetentionStatus.Text = $"Retained: {store.Requests.Count}/200 requests, {store.EventCount}/50000 events " +
-            $"(10000 per request). Retained LOAD summaries: {store.Rows.Count(row => row.Loading)}. " +
-            $"Evicted detail rows: {store.EvictedRequests}; omitted details: {store.DiscardedDetails}. " +
-            $"File I/O: {store.FileIo.ModelOperations.Count} model operations kept; " +
-            $"recent buffer: {store.FileIo.Operations.Count}/10000; buffer evictions: {store.FileIo.Evicted}. " +
-            $"ETW lost events: {input.LostEvents}; live UI queue drops: {input.DroppedEvents}. " +
-            $"Input queue: {input.Records.Count:N0}/{input.QueueCapacity:N0}; ETW buffer pool: {input.BufferSizeMB} MiB per live/recording session. " +
-            "Missing starts/stops or candidates mean incomplete data, not zero values.";
+        UpdateRetentionStatus();
         if (input.Completion.IsCompleted && !input.Records.TryPeek(out _))
         {
             if (!ended)
@@ -164,6 +157,31 @@ public partial class MainWindow : Window
         if (count > 0) RefreshViews();
     }
 
+    private void ClearEvents(object sender, RoutedEventArgs e)
+    {
+        store.ClearCompleted();
+        EventFilterMenu.IsOpen = false;
+        while (EventFilterMenu.Items.Count > 3) EventFilterMenu.Items.RemoveAt(3);
+        eventNames.Clear();
+        eventNames.UnionWith(TraceEventCatalog.Groups.Values.SelectMany(names => names));
+        eventNames.UnionWith(store.Rows.SelectMany(store.EventsFor).Select(record => record.Name));
+        RefreshViews();
+        UpdateRetentionStatus();
+    }
+
+    private void UpdateRetentionStatus()
+    {
+        RetentionStatus.Text = $"Retained: {store.Requests.Count}/200 requests, {store.EventCount}/50000 events " +
+            $"(10000 per request). Retained LOAD summaries: {store.Rows.Count(row => row.Loading)}. " +
+            $"Evicted detail rows: {store.EvictedRequests}; omitted details: {store.DiscardedDetails}. " +
+            $"File I/O: {store.FileIo.ModelOperations.Count} model operations kept; " +
+            $"recent buffer: {store.FileIo.Operations.Count}/10000; buffer evictions: {store.FileIo.Evicted}. " +
+            $"ETW lost events: {input?.LostEvents ?? 0}; live UI queue drops: {input?.DroppedEvents ?? 0}. " +
+            $"Input queue: {input?.Records.Count ?? 0:N0}/{input?.QueueCapacity ?? captureQueueCapacity:N0}; " +
+            $"ETW buffer pool: {input?.BufferSizeMB ?? captureBufferSizeMB} MiB per live/recording session. " +
+            "Missing starts/stops or candidates mean incomplete data, not zero values.";
+    }
+
     private void RefreshViews()
     {
         var selected = RequestsGrid.SelectedItem as RequestTrace;
@@ -171,7 +189,8 @@ public partial class MainWindow : Window
         bool focused = RequestsGrid.IsKeyboardFocusWithin;
         refreshing = true;
         var rows = store.Rows.ToArray();
-        RequestsGrid.ItemsSource = rows;
+        // Explicit views avoid WPF's default-view cache retaining old, non-notifying snapshots.
+        RequestsGrid.ItemsSource = new ListCollectionView(rows);
         RequestsGrid.SelectedItem = selected is not null && rows.Contains(selected)
             ? selected : rows.LastOrDefault();
         RestoreGridPosition(RequestsGrid, column, focused);
@@ -318,7 +337,7 @@ public partial class MainWindow : Window
             includedEventNames is null || includedEventNames.Contains(record.Name)).ToArray();
         bool wasRefreshing = refreshing;
         refreshing = true;
-        EventsGrid.ItemsSource = events;
+        EventsGrid.ItemsSource = new ListCollectionView(events);
         EventsGrid.SelectedItem = selected is not null && events.Contains(selected) ? selected : null;
         RestoreGridPosition(EventsGrid, column, focused, revealSelection: false);
         refreshing = wasRefreshing;
@@ -338,7 +357,7 @@ public partial class MainWindow : Window
         EventIdColumn.Binding = new Binding { Converter = new EventSequenceConverter(events), Mode = BindingMode.OneWay };
         eventNames.UnionWith(events.Select(record => record.Name));
         ApplyEventFilter();
-        TokensList.ItemsSource = request?.Tokens.Values.ToArray();
+        TokensList.ItemsSource = request is null ? null : new ListCollectionView(request.Tokens.Values.ToArray());
         TokensList.SelectedItem = step is not null && request?.Tokens.Values.Contains(step) == true
             ? step : request?.Tokens.Values.FirstOrDefault();
         RequestWarning.Text = request?.Warning ?? "";
@@ -348,7 +367,7 @@ public partial class MainWindow : Window
             (request.LoadStart.Get("WeightsPath").Length > 0 || request.LoadStart.Get("WeightsNativePath").Length > 0)
             ? $"{events.Count(record => record.IsFileIo)} model-file operations in this timeline. " +
               "Matched by full file path and PID when known, not by activity ID or individual tensor. " +
-              "Opens are attempts; read sizes are requested bytes. Entries stay until another trace or capture is opened."
+              "Opens are attempts; read sizes are requested bytes. Clear events releases completed load history."
             : "Model tensor path not captured. Start capture before the server with loading keyword 0x1 and Windows File I/O enabled.";
         Settings.Text = request?.Settings ?? "";
         bool head = request?.IsHead == true;
@@ -371,14 +390,28 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(TokenSelectionPanel,
             decision ? "Decision output" : head ? "Text head output" : "Token selection");
         if (head) ShowHead(request!);
+        else
+        {
+            HeadValuesGrid.ItemsSource = null;
+            HeadScalarText.Clear();
+            HeadOutputStatus.Text = "";
+            HeadDetails.Document.Blocks.Clear();
+            displayedHeadDetails = null;
+        }
         if (decision)
         {
             var selectedQuestion = DecisionQuestions.SelectedItem as DecisionQuestionCapture;
-            DecisionQuestions.ItemsSource = request!.Decisions.Questions.Values.ToArray();
+            DecisionQuestions.ItemsSource = new ListCollectionView(request!.Decisions.Questions.Values.ToArray());
             DecisionQuestions.SelectedItem = selectedQuestion is not null &&
                 request.Decisions.Questions.Values.Contains(selectedQuestion) ? selectedQuestion :
                 request.Decisions.Questions.Values.FirstOrDefault();
             ShowDecision();
+        }
+        else
+        {
+            DecisionQuestions.ItemsSource = null;
+            DecisionCandidatesGrid.ItemsSource = null;
+            DecisionDetails.Clear();
         }
         refreshing = false;
         if (EventsGrid.SelectedItem is null) ClearEventDetails();
@@ -395,12 +428,12 @@ public partial class MainWindow : Window
         Grid.SetColumnSpan(HeadDetailsBorder, request.IsScore ? 3 : 1);
         HeadScalarText.Text = head.Scalar?.ToString("G17", CultureInfo.InvariantCulture) ?? "(not captured / unavailable)";
         HeadOutputStatus.Text = head.Status;
-        if (!ReferenceEquals(HeadValuesGrid.ItemsSource, head.Rows))
+        if (HeadValuesGrid.ItemsSource is not ListCollectionView view || !ReferenceEquals(view.SourceCollection, head.Rows))
         {
             var dimension = (HeadValuesGrid.SelectedItem as HeadValueRow)?.Dimension;
             var column = HeadValuesGrid.CurrentColumn;
             bool focused = HeadValuesGrid.IsKeyboardFocusWithin;
-            HeadValuesGrid.ItemsSource = head.Rows;
+            HeadValuesGrid.ItemsSource = new ListCollectionView(head.Rows as System.Collections.IList ?? head.Rows.ToArray());
             HeadValuesGrid.SelectedItem = head.Rows.FirstOrDefault(row => row.Dimension == dimension);
             RestoreGridPosition(HeadValuesGrid, column, focused);
         }
@@ -427,7 +460,7 @@ public partial class MainWindow : Window
         var column = DecisionCandidatesGrid.CurrentColumn;
         bool focused = DecisionCandidatesGrid.IsKeyboardFocusWithin;
         var rows = question?.Rows.ToArray() ?? [];
-        DecisionCandidatesGrid.ItemsSource = rows;
+        DecisionCandidatesGrid.ItemsSource = new ListCollectionView(rows);
         DecisionCandidatesGrid.SelectedItem = rows.FirstOrDefault(row => row.Index == index);
         RestoreGridPosition(DecisionCandidatesGrid, column, focused);
     }
@@ -506,7 +539,7 @@ public partial class MainWindow : Window
     private void ShowToken()
     {
         var token = TokensList.SelectedItem as TokenStep;
-        CandidatesGrid.ItemsSource = token?.Rows.ToArray();
+        CandidatesGrid.ItemsSource = token is null ? null : new ListCollectionView(token.Rows.ToArray());
         RandomDrawLabel.Text = token?.RandomDrawDetails ?? "Random draw (u): no token selected.";
         var text = token?.SelectionDetails ?? "Select a token. Enable token diagnostics for logits and sampler details.";
         if (text == displayedTokenDetails) return;

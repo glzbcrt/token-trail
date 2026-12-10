@@ -48,6 +48,27 @@ public sealed class FileIoTrace(int capacity = 10000)
             paths.Contains(Normalize(operation.Record.Get("FileName"))));
     }
 
+    public void RetainLoads(IReadOnlyList<TraceRecord> loads)
+    {
+        var retained = loads.SelectMany(ForLoad).ToHashSet(ReferenceEqualityComparer.Instance);
+        modelOperations.RemoveAll(operation => !retained.Contains(operation));
+        var recent = operations.Where(retained.Contains).ToArray();
+        operations.Clear();
+        foreach (var operation in recent) operations.Enqueue(operation);
+        archived.Clear();
+        archived.UnionWith(recent);
+        modelPaths.Clear();
+        modelPathOrder.Clear();
+        foreach (var load in loads)
+        {
+            Register(load.Get("WeightsPath"), load.ProcessId);
+            Register(load.Get("WeightsNativePath"), load.ProcessId);
+        }
+        modelOperations.TrimExcess();
+        operations.TrimExcess();
+        archived.TrimExcess();
+    }
+
     public void Add(TraceRecord record)
     {
         if (!record.IsFileIo && record.Name == "ModelLoadStart")

@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace TokenTrail.ModelMonitor;
 
 public sealed record DecisionCandidateRow(int Index, string AnswerToken, int? TokenId,
@@ -24,25 +22,13 @@ public sealed class DecisionQuestionCapture(int index)
         pair.Value.Number("Probability"), pair.Value.Flag("Selected")));
     public string Details => string.Join("\n\n", new[]
     {
-        "Experimental constrained LM scoring; not a trained decision head or calibrated confidence. " +
-        "No sampler, seed, random draw, generated explanation or autoregressive decoding. " +
-        "Predicate value = p(true); choice value = selected probability; score value = expected level index.",
-        $"Question {Index.ToString(CultureInfo.InvariantCulture)}\n" +
-            $"Type: {Start?.Get("Type") ?? "(not captured)"}\n" +
-            $"Options: {Start?.Get("Options") ?? "?"}; candidates captured: {Candidates.Count}\n" +
-            $"Prompt tokens: {Start?.Get("PromptTokens") ?? "?"}\n" +
-            $"Reused: {Prefill?.Get("ReusedTokens") ?? "?"}; computed: {Prefill?.Get("ComputedTokens") ?? "?"}\n" +
-            $"Prefill ms: {Prefill?.Get("ElapsedMs") ?? "?"}\n" +
-            $"Scoring ms: {Stop?.Get("ScoringElapsedMs") ?? "?"}\n" +
-            $"Total ms: {Stop?.Get("ElapsedMs") ?? "?"}\n" +
-            $"Success: {Stop?.Get("Success") ?? "?"}; error: {Stop?.Get("Error") ?? ""}\n" +
-            $"Selected index: {Stop?.Get("SelectedIndex") ?? "?"}\n" +
-            $"Value: {(Stop?.Flag("ValueAvailable") == true ? Stop.Get("Value") : "(unavailable)")}\n" +
-            $"Allowed probability mass: {Stop?.Get("AllowedProbabilityMass") ?? "?"}\n" +
-            $"Entropy (nats): {Stop?.Get("EntropyNats") ?? "?"}",
-        $"Question definition\n{Definition.Status}\n{Definition.DisplayText}",
-        $"Rendered question prompt\n{Prompt.Status}\n{Prompt.DisplayText}"
+        $"Question object\n{CapturedText(Definition)}",
+        $"Rendered prompt sent to the model\n{CapturedText(Prompt)}"
     });
+
+    private static string CapturedText(PromptCapture capture) =>
+        capture.Complete && !capture.Truncated ? capture.DisplayText :
+            $"{capture.Status}\n{capture.DisplayText}".TrimEnd();
 
     public void Add(TraceRecord record)
     {

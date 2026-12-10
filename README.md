@@ -316,7 +316,12 @@ decode event to inspect that output index below; clicking a token selects its
 sampling event. The right-hand token selection panel shows the raw top 20, selected-token details
 (even outside that top 20), seed, sampling policy, and actual PRNG transitions.
 Candidate columns include the sampling CDF and each token's inclusive-start,
-exclusive-end probability interval. These use filtered sampling probabilities
+exclusive-end probability interval, plus logits before and after temperature
+scaling (`raw logit / temperature`). Scaled logits are reconstructed from the
+captured generation settings; missing settings, greedy (`temperature = 0`),
+and forced selections show an unavailable/not-applied value. Displayed logits
+truncate to at most five decimal places without changing the recorded values.
+CDF and intervals use filtered sampling probabilities
 without renormalizing the displayed top 20; missing earlier ranks leave later
 intervals unavailable. The actual uniform random draw appears below the selected
 token's details, or reports that no draw was used/captured.
@@ -378,7 +383,7 @@ requests. The existing event dropdown and keyboard navigation also work here.
 For `logman`, **all events now requires `0x3F` at level `5`**, including prompts
 and token bytes. The old `0x1F` omits prompts. Use `0x2B` for loading, HTTP,
 inference summaries and prompts/inputs without verbose diagnostics. Prompt
-capture does not change the existing HTTP `prompt.text` responses.
+capture does not change the HTTP `debug.raw_model_input` responses.
 
 ### Windows file opens and reads
 
@@ -416,7 +421,7 @@ Windows events cannot recover file operations. Token Trail's `0x3F` mask alone
 does **not** capture Windows File I/O.
 
 For live collection, enable **Windows File I/O (sensitive)** before **Start
-live**. It is on by default, needs Windows tracing permissions, and adds
+live**. It is off by default, needs Windows tracing permissions, and adds
 system-wide Windows file events to Model Monitor's owned live/recording sessions.
 Paths may expose sensitive information and tracing can increase overhead.
 The selected LOAD row narrows the displayed model paths/process, not collection. See
@@ -433,7 +438,8 @@ particular tensor or HTTP request caused a read. Original event activity IDs,
 timestamps, and issuing-process uncertainty are preserved; unknown issuing PIDs
 are not replaced with the LOAD row's PID.
 All identified model-file operations stay available until another trace or
-capture is opened, including after loading or capture finishes. Their history
+capture is opened or **Clear events** removes their completed load, including
+after loading or capture finishes. Their history
 can grow with the number of model operations. A separate recent-event buffer
 retains up to 10,000 system-wide operations for late-arriving model metadata;
 evicting from that buffer does not remove identified model-file entries.
@@ -453,6 +459,11 @@ retention omissions, ETW loss and live queue drops separately. Offline reading
 uses backpressure rather than dropping events before reconstruction. Partial or
 older generation-only captures are explicitly identified; missing values are
 not fabricated. See [the ETW reference](etw.html) for all events and filters.
+
+Use **Clear events** in the top bar to release completed request and LOAD rows,
+including their prompts, token/head/KV details and associated file operations.
+In-progress requests and loads remain available, and capture continues normally.
+After capture ends, incomplete rows can also be cleared. Saved ETL files are unchanged.
 
 Larger capture buffers absorb bursts; they do not guarantee loss-free tracing
 or increase the retention limits above. Check the footer: **ETW lost events**
@@ -532,13 +543,15 @@ tokens plus the reserved output budget cannot exceed `--context-size` (2,048 by
 default); history is never silently truncated. The default output reservation
 remains 256, so a small context may require an explicit smaller `max_tokens`.
 
-Optional `max_reasoning_tokens` is an integer from 0 to the configured context
-size. It limits content
-inside the leading generated thinking block, excluding its two markers. The
-engine forces `</think>` at that limit, then continues answering within
-`max_tokens`. Zero closes the block immediately. Omission leaves reasoning
-bounded only by the overall output budget; a valid limit has no effect when
-thinking is disabled. A small overall budget can still leave no answer.
+When `enable_thinking` is true, optional `max_reasoning_tokens` must be an
+integer of at least 2 and strictly less than `max_tokens`; invalid requests
+return HTTP 400. Both `<think>` and `</think>` count toward both budgets.
+The engine reserves one reasoning slot for `</think>` and forces that marker
+when necessary, then continues answering within `max_tokens`. A reasoning
+budget of 2 permits only the two markers. Omission leaves reasoning bounded
+only by the overall output budget, so a short total budget can leave an
+unfinished thinking block. When thinking is disabled, `max_reasoning_tokens`
+is ignored entirely, including its type and range.
 
 Sampling accepts `temperature`, `top_k`, `top_p`, and `seed`. Defaults are
 0.7/20/0.8 without thinking and 0.6/20/0.95 with thinking. Temperature zero is
@@ -546,18 +559,40 @@ greedy; top-k zero disables that filter, and top-p one disables nucleus
 filtering. An omitted seed is generated by Windows and returned in the response.
 
 Every successful response from `/v1/chat/completions`, `/v1/chat/logits`, and
-`/v1/chat/kv-cache` includes `prompt.text`: the full chat-template-rendered string
+`/v1/chat/kv-cache` includes `debug.raw_model_input`: the full chat-template-rendered string
 passed to the tokenizer, including system/history messages, special markers and
 the assistant generation prefix. Newlines and embedded NULs are preserved through
-JSON escaping. Inspection responses also retain `prompt.tokens`. `/health`
-does not process a prompt; its response and error responses omit this field.
+JSON escaping. Responses do not include a `prompt` object or prompt-token
+inspection arrays. `/health` does not process a prompt; its response and error
+responses omit the generation debug fields.
 
 Every successful generation response includes `usage.prompt_tokens`,
 `usage.completion_tokens`, `usage.reasoning_tokens`, and `usage.total_tokens`.
-Reasoning tokens exclude markers and EOS and are already included in completion
+Reasoning tokens include both thinking markers but exclude EOS and are already included in completion
 tokens. The count includes unfinished reasoning and is zero for non-thinking
 output. Completion finish reasons are `tool_calls` for complete parsed calls,
 `stop` for other EOS-completed output, and `length` for the overall budget.
+
+Every successful generation response also includes a `debug` object containing
+`raw_model_input` (the exact rendered prompt passed to the tokenizer) and
+`raw_model_output` (the complete decoded selected-token sequence before
+reasoning extraction or tool-call parsing). Output preserves thinking markers,
+tool-call markup, whitespace, and the terminal EOS spelling (for example,
+`<|im_end|>`) when one was selected.
+Length-limited output contains only the tokens actually selected; no closing
+marker or EOS is invented. JSON escaping preserves newlines and embedded NULs.
+Existing `choices[].message` fields remain processed answers, and inspection
+`response.text` retains its existing behavior of omitting terminal EOS.
+
+Model Monitor shows `<think>` and `</think>` even without sensitive token-byte
+capture, and labels captured reasoning tokens with `[thinking]`. The **Thinking**
+event group contains `ThinkingStart`, verbose per-token `ThinkingToken`,
+`ThinkingBudgetReached`, and `ThinkingStop`. Lifecycle events use the generation
+summary keyword; token details use keyword `0x4`. Stop events report natural
+closure, forced budget closure, EOS, total-budget exhaustion, cancellation, or
+failure, plus elapsed time and the inclusive reasoning-token count.
+NVTX marks mirror this lifecycle with `thinking.start[...]`, `thinking.token[...]`,
+`thinking.budget_reached[...]`, and `thinking.stop[...]`.
 Normal completions separate `reasoning_content` from `content`; inspection
 responses retain the complete generated thinking block in `response.text`.
 
@@ -574,7 +609,7 @@ are saved to disk by the server.
 All three chat endpoints accept OpenAI-style `tools` and `tool_choice`. Tools
 are rendered into the pinned Qwen3 chat template; historical assistant calls
 become `<tool_call>` blocks and consecutive tool results become a grouped
-`<tool_response>` user turn. `prompt.text` includes the actual rendered input.
+`<tool_response>` user turn. `debug.raw_model_input` includes the actual rendered input.
 
 ```json
 {
@@ -876,7 +911,7 @@ See [the complete ETW reference](etw.html) for every event and property, capture
 instructions, interpretation details, and links to the implementation.
 
 The [NVTX event atlas](nvtx.html) provides the matching offline reference for
-Nsight Systems: browse 43 annotation families by component, search range/mark
+Nsight Systems: browse 48 annotation families by component, search range/mark
 labels and fields, distinguish numeric payloads from formatted label text, and
 inspect embedded production call sites. It also explains capture setup, nesting,
 timing boundaries, failure behavior, and diagnostics available only in ETW.

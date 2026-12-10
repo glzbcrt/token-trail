@@ -24,21 +24,24 @@ public sealed record TraceRecord(DateTime Timestamp, double RelativeMs, int Proc
         .Select(p => $"{p.Key}={DisplayValue(p.Key)}"));
 }
 
-public sealed class TokenStep(int index)
+public sealed class TokenStep(int index, RequestTrace? request = null)
 {
     public int Index { get; } = index;
     public int? SelectedId { get; set; }
     public TraceRecord? Sampling { get; set; }
+    public TraceRecord? Thinking { get; set; }
     public Dictionary<int, TraceRecord> Candidates { get; } = [];
     public Dictionary<int, (byte[] Bytes, bool Truncated)> Text { get; } = [];
-    public string Display => $"{Index}: {SelectedId?.ToString() ?? "?"} {TokenText(SelectedId)}";
+    public bool IsReasoning => Thinking is not null || SelectedId is 151667 or 151668;
+    public string Display => $"{Index}: {SelectedId?.ToString() ?? "?"} {(IsReasoning ? "[thinking] " : "")}{TokenText(SelectedId)}";
     public bool IsNonTopSelection => SelectedId is >= 0 &&
         Candidates.Values.FirstOrDefault(candidate => candidate.Integer("Rank") == 1)?.Integer("TokenId") is int topId &&
         topId >= 0 && topId != SelectedId;
 
     public string TokenText(int? id)
     {
-        if (id is null || !Text.TryGetValue(id.Value, out var text)) return "(text not captured)";
+        if (id is null || !Text.TryGetValue(id.Value, out var text))
+            return id switch { 151667 => "<think>", 151668 => "</think>", _ => "(text not captured)" };
         var decoded = Encoding.UTF8.GetString(text.Bytes);
         return decoded.Replace("\0", "\\0").Replace("\r", "\\r").Replace("\n", "\\n")
             .Replace("\t", "\\t") + (text.Truncated ? " [truncated]" : "");
@@ -49,11 +52,20 @@ public sealed class TokenStep(int index)
         get
         {
             double? cumulative = 0;
+            var temperature = request?.GenerationStart?.Number("Temperature");
             int nextRank = 1;
             foreach (var candidate in Candidates.Values.OrderBy(e => e.Integer("Rank")))
             {
                 var rank = candidate.Integer("Rank");
                 var id = candidate.Integer("TokenId");
+                var logit = candidate.Number("RawLogit");
+                double? temperatureLogit = null;
+                if (candidate.Flag("SamplerApplied") && temperature is > 0 && double.IsFinite(temperature.Value) &&
+                    logit is double raw && double.IsFinite(raw))
+                {
+                    var scaled = raw / temperature.Value;
+                    if (double.IsFinite(scaled)) temperatureLogit = scaled;
+                }
                 var probability = candidate.Flag("SamplerApplied") ? candidate.Number("SamplingProbability") : null;
                 double? start = null, end = null;
                 if (rank == nextRank && probability is >= 0 and <= 1 && cumulative is double previous)
@@ -63,8 +75,8 @@ public sealed class TokenStep(int index)
                     nextRank++;
                 }
                 cumulative = end;
-                yield return new(rank, id, TokenText(id), Bytes(id), candidate.Number("RawLogit"),
-                    candidate.Number("RawProbability"), probability, candidate.Flag("Selected"), start, end);
+                yield return new(rank, id, TokenText(id), Bytes(id), logit,
+                    candidate.Number("RawProbability"), probability, candidate.Flag("Selected"), start, end, temperatureLogit);
             }
         }
     }
@@ -101,6 +113,15 @@ public sealed class TokenStep(int index)
                     new("Raw top-20 coverage", $"{Candidates.Count}/20 candidates captured.")
                 ])
             ];
+            if (IsReasoning)
+                sections.Add(new("Thinking",
+                [
+                    new("Kind", Thinking?.Get("Kind") is { Length: > 0 } kind ? kind :
+                        SelectedId == 151667 ? "start" : SelectedId == 151668 ? "end" : "content"),
+                    new("Reasoning tokens (including markers)", Thinking?.Get("ReasoningTokens") is { Length: > 0 } count
+                        ? count : "(not captured)"),
+                    new("Forced", Thinking?.Get("Forced") is { Length: > 0 } forced ? forced : "(not captured)")
+                ]));
             var sampling = Sampling;
             if (sampling is null)
             {
@@ -153,7 +174,7 @@ public sealed record DetailSection(string Title, IReadOnlyList<DetailField> Fiel
 
 public sealed record CandidateRow(int? Rank, int? TokenId, string Text, string Bytes,
     double? Logit, double? RawProbability, double? SamplingProbability, bool Selected,
-    double? RangeStart, double? RangeEnd)
+    double? RangeStart, double? RangeEnd, double? TemperatureLogit)
 {
     public double? Cdf => RangeEnd;
 }
@@ -178,6 +199,9 @@ public sealed class RequestTrace(Guid activity, int processId, DateTime first)
     public TraceRecord? LoadStop { get; set; }
     public bool Truncated { get; set; }
     public bool SourceEnded { get; set; }
+    public bool IsCompleted => SourceEnded || HttpStop is not null ||
+        HttpStart is null && (Loading ? LoadStop is not null :
+            GenerationStop is not null || Head.Stop is not null || Decisions.Stop is not null);
     public bool IsHead => Head.Seen || HttpStart?.Get("Path") is "/v1/embeddings" or "/v1/score";
     public bool IsDecision => Decisions.Seen || HttpStart?.Get("Path") == "/v1/decisions";
     public KvCacheTrace? CacheFor(TraceRecord record) => record.Integer("DecisionQuestionIndex") is int index && index >= 0
@@ -290,12 +314,23 @@ public sealed class TraceStore(int maxRequests = 200, int maxEvents = 50000, int
             if (index >= 0)
             {
                 if (!request.Tokens.TryGetValue(index.Value, out var token))
-                    request.Tokens[index.Value] = token = new(index.Value);
+                    request.Tokens[index.Value] = token = new(index.Value, request);
                 var id = record.Integer("TokenId");
                 if (record.Name == "SamplingStop")
                 {
                     token.Sampling = record;
                     token.SelectedId = record.Integer("SelectedTokenId");
+                }
+                if (record.Name == "ThinkingToken")
+                {
+                    token.Thinking = record;
+                    token.SelectedId = id;
+                }
+                if (record.Name == "ThinkingStart" ||
+                    record.Name == "ThinkingStop" && record.Flag("Completed") && id == 151668)
+                {
+                    token.SelectedId = id;
+                    token.Thinking ??= record;
                 }
                 if (record.Name == "TokenCandidate" && id is not null && token.Candidates.Count < 20)
                     token.Candidates[id.Value] = record;
@@ -323,6 +358,19 @@ public sealed class TraceStore(int maxRequests = 200, int maxEvents = 50000, int
                 activities.Remove(alias);
             EvictedRequests++;
         }
+    }
+
+    public void ClearCompleted()
+    {
+        var completed = Rows.Where(request => request.IsCompleted).ToHashSet();
+        EventCount -= Requests.Where(completed.Contains).Sum(request => request.Events.Count);
+        Requests.RemoveAll(completed.Contains);
+        foreach (var key in activities.Where(pair => completed.Contains(pair.Value)).Select(pair => pair.Key).ToArray())
+            activities.Remove(key);
+        foreach (var key in retainedLoads.Where(pair => completed.Contains(pair.Value)).Select(pair => pair.Key).ToArray())
+            retainedLoads.Remove(key);
+        FileIo.RetainLoads(Rows.Where(request => request.Loading).Select(request => request.LoadStart)
+            .OfType<TraceRecord>().ToArray());
     }
 
     public void EndSource()

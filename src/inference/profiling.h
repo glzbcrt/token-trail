@@ -49,25 +49,36 @@ static inline void profiling_mark_bytes(const char *label, uint64_t bytes)
 static inline void profiling_tensor_loaded(const char *name, int rank, const uint64_t *shape, const char *dtype)
 {
     char dimensions[64];
-    if (rank == 2) {
-        snprintf(dimensions, sizeof(dimensions), "%llu,%llu",
-                 (unsigned long long)shape[0], (unsigned long long)shape[1]);
-    } else {
+
+    if (rank == 2)
+    {
+        snprintf(dimensions, sizeof(dimensions), "%llu,%llu", (unsigned long long)shape[0],
+                 (unsigned long long)shape[1]);
+    }
+    else
+    {
         snprintf(dimensions, sizeof(dimensions), "%llu", (unsigned long long)shape[0]);
     }
+
     char label[256];
     snprintf(label, sizeof(label), "tensor.loaded[name=%s,shape=[%s],dtype=BF16->%s]", name, dimensions, dtype);
     profiling_begin(label);
 }
 
-static inline void profiling_tensor_gpu(const char *operation, const char *name, size_t bytes,
-                                       bool complete, const char *dtype)
+static inline void profiling_tensor_gpu(const char *operation, const char *name, size_t bytes, bool complete,
+                                        const char *dtype)
 {
     char label[256];
-    snprintf(label, sizeof(label), "tensor.gpu.%s[name=%s,%sdtype=%s,bytes=%zu]",
-             operation, name, strcmp(operation, "copy") == 0 ? "direction=HtoD," : "", dtype, bytes);
-    if (complete) { profiling_mark_bytes(label, (uint64_t)bytes); }
-    else { profiling_begin(label); }
+    snprintf(label, sizeof(label), "tensor.gpu.%s[name=%s,%sdtype=%s,bytes=%zu]", operation, name,
+             strcmp(operation, "copy") == 0 ? "direction=HtoD," : "", dtype, bytes);
+    if (complete)
+    {
+        profiling_mark_bytes(label, (uint64_t)bytes);
+    }
+    else
+    {
+        profiling_begin(label);
+    }
 }
 
 static inline void profiling_token_begin(int index)
@@ -91,20 +102,47 @@ static inline void profiling_selected_token(int token)
     nvtxMarkEx(&event);
 }
 #else
-static inline void profiling_begin(const char *label) { (void)label; }
-static inline void profiling_end(void) {}
-static inline void profiling_mark(const char *label) { (void)label; }
+static inline void profiling_begin(const char *label)
+{
+    (void)label;
+}
+
+static inline void profiling_end(void)
+{
+}
+
+static inline void profiling_mark(const char *label)
+{
+    (void)label;
+}
+
 static inline void profiling_tensor_loaded(const char *name, int rank, const uint64_t *shape, const char *dtype)
 {
-    (void)name; (void)rank; (void)shape; (void)dtype;
+    (void)name;
+    (void)rank;
+    (void)shape;
+    (void)dtype;
 }
-static inline void profiling_tensor_gpu(const char *operation, const char *name, size_t bytes,
-                                       bool complete, const char *dtype)
+
+static inline void profiling_tensor_gpu(const char *operation, const char *name, size_t bytes, bool complete,
+                                        const char *dtype)
 {
-    (void)operation; (void)name; (void)bytes; (void)complete; (void)dtype;
+    (void)operation;
+    (void)name;
+    (void)bytes;
+    (void)complete;
+    (void)dtype;
 }
-static inline void profiling_token_begin(int index) { (void)index; }
-static inline void profiling_selected_token(int token) { (void)token; }
+
+static inline void profiling_token_begin(int index)
+{
+    (void)index;
+}
+
+static inline void profiling_selected_token(int token)
+{
+    (void)token;
+}
 #endif
 
 #endif

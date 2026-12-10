@@ -427,7 +427,8 @@ public class NativeTraceTests
                 Assert.Null(window.FindName("BlackTheme"));
                 Assert.Null(window.FindName("WhiteTheme"));
                 Assert.False(((MenuItem)window.FindName("RecordFile")).IsChecked);
-                foreach (var name in new[] { "Detailed", "TokenText", "CapturePrompt", "CaptureFileIo" })
+                Assert.False(((MenuItem)window.FindName("CaptureFileIo")).IsChecked);
+                foreach (var name in new[] { "Detailed", "TokenText", "CapturePrompt" })
                     Assert.True(((MenuItem)window.FindName(name)).IsChecked);
                 Assert.Equal(Color.FromRgb(243, 244, 246), ((SolidColorBrush)window.Background).Color);
                 var logo = (Image)window.FindName("BrandLogo");
@@ -664,7 +665,7 @@ public class NativeTraceTests
                 Assert.Contains("ByteOffset", diskDetails);
                 Assert.Contains("1311768467463790320", diskDetails);
                 Assert.Contains(@"\Device\FixtureVolume\model.safetensors", diskDetails);
-                Assert.True(((MenuItem)window.FindName("CaptureFileIo")).IsChecked);
+                Assert.False(((MenuItem)window.FindName("CaptureFileIo")).IsChecked);
                 var unrelated = diskEvents[0] with
                 {
                     Fields = new Dictionary<string, string> { ["FileName"] = @"C:\unrelated.log" }
@@ -716,6 +717,12 @@ public class NativeTraceTests
                 CheckPrefixWindow(window, prefixRecords);
                 CheckDecisionWindow(window, decisionRecords);
                 CheckInspectorScroll(window);
+                var cleared = CheckClearEvents(window);
+                Pump();
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                Assert.All(cleared, reference => Assert.False(reference.IsAlive));
                 result.SetResult();
             }
             catch (Exception exception) { result.SetException(exception); }
@@ -731,6 +738,69 @@ public class NativeTraceTests
         return result.Task.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference[] CheckClearEvents(MainWindow window)
+    {
+        var binding = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var input = new TraceInput();
+        typeof(MainWindow).GetMethod("Begin", binding)!.Invoke(window, [input]);
+        var store = (TraceStore)typeof(MainWindow).GetField("store", binding)!.GetValue(window)!;
+        var completed = Guid.NewGuid();
+        var active = Guid.NewGuid();
+        void Add(string name, Guid activity, params (string Key, string Value)[] fields) =>
+            store.Add(new(DateTime.UtcNow, 1, 1, 1, activity, Guid.Empty, name,
+                fields.ToDictionary(field => field.Key, field => field.Value)));
+        Add("HttpRequestStart", completed, ("Method", "POST"), ("Path", "/v1/chat/completions"));
+        Add("SamplingStop", completed, ("OutputIndex", "0"), ("SelectedTokenId", "2"));
+        Add("HttpRequestStop", completed, ("StatusCode", "200"));
+        Add("HttpRequestStart", active, ("Method", "POST"));
+        var activeRequest = store.Requests[1];
+        WeakReference[] cleared =
+        [
+            new(store.Requests[0]), new(store.Requests[0].Tokens[0]), new(store.Requests[0].Events[1])
+        ];
+        var refresh = typeof(MainWindow).GetMethod("RefreshViews", binding)!;
+        refresh.Invoke(window, null);
+        var requests = (DataGrid)window.FindName("RequestsGrid");
+        requests.SelectedIndex = 0;
+        var events = (DataGrid)window.FindName("EventsGrid");
+        events.SelectedIndex = 1;
+        Assert.NotEmpty(((RichTextBox)window.FindName("EventDetails")).Document.Blocks);
+        // Hidden output panes must not retain data from previously selected requests.
+        ((DataGrid)window.FindName("HeadValuesGrid")).ItemsSource = new[] { new object() };
+        ((ComboBox)window.FindName("DecisionQuestions")).ItemsSource = new[] { new object() };
+        var button = (Button)window.FindName("ClearEventsButton");
+        Assert.Equal("Clear events", button.Content);
+        Assert.True(button.IsEnabled);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        Assert.Same(activeRequest, Assert.Single(requests.Items.Cast<RequestTrace>()));
+        Assert.Same(activeRequest, requests.SelectedItem);
+        Assert.Single(events.Items.Cast<TraceRecord>());
+        Assert.Empty(((ListBox)window.FindName("TokensList")).Items);
+        Assert.Empty(((DataGrid)window.FindName("CandidatesGrid")).Items);
+        Assert.Empty(((DataGrid)window.FindName("HeadValuesGrid")).Items);
+        Assert.Empty(((ComboBox)window.FindName("DecisionQuestions")).Items);
+        Assert.Empty(((RichTextBox)window.FindName("EventDetails")).Document.Blocks);
+        Assert.Null(typeof(MainWindow).GetField("displayedEvent", binding)!.GetValue(window));
+        Assert.Contains("Retained: 1/200 requests, 1/50000 events", ((TextBlock)window.FindName("RetentionStatus")).Text);
+        Add("HttpRequestStop", active);
+        refresh.Invoke(window, null);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Pump();
+        Assert.Empty(requests.Items);
+        Assert.Empty(events.Items);
+        Assert.Empty(((TextBox)window.FindName("PromptText")).Text);
+        Assert.Empty(((DataGrid)window.FindName("DecisionCandidatesGrid")).Items);
+        Assert.Empty(((RichTextBox)window.FindName("HeadDetails")).Document.Blocks);
+        Assert.Equal(0, store.EventCount);
+        Assert.Same(input, typeof(MainWindow).GetField("input", binding)!.GetValue(window));
+        Add("HttpRequestStart", Guid.NewGuid());
+        refresh.Invoke(window, null);
+        Assert.Single(requests.Items.Cast<RequestTrace>());
+        return cleared;
+    }
+
     private static void CheckTokenSamplingWindow(MainWindow window)
     {
         var binding = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
@@ -742,6 +812,7 @@ public class NativeTraceTests
             store.Add(new(DateTime.UtcNow, 1, Environment.ProcessId, 1, activity, Guid.Empty, name,
                 fields.ToDictionary(field => field.Key, field => field.Value)));
         Add("HttpRequestStart", ("Method", "POST"), ("Path", "/v1/chat/completions"));
+        Add("GenerationStart", ("Temperature", "0.5"));
         Add("SamplingStop", ("OutputIndex", "0"), ("SelectedTokenId", "2"), ("SamplerApplied", "True"),
             ("Success", "True"), ("RandomDraw", "True"), ("UniformDraw", "0.52659268191340969"));
         foreach (var (rank, probability) in new[] { (3, "0.125"), (1, "0.5"), (2, "0.25") })
@@ -762,7 +833,9 @@ public class NativeTraceTests
         Pump();
         var grid = (DataGrid)window.FindName("CandidatesGrid");
         Assert.Equal(2, grid.FrozenColumnCount);
-        Assert.Equal(new[] { "Token ID", "Text (UTF-8 preview)" }, grid.Columns.Take(2).Select(column => column.Header));
+        var beforeTemperature = Assert.Single(grid.Columns, column => Equals(column.Header, "Logit before temperature"));
+        var afterTemperature = Assert.Single(grid.Columns, column => Equals(column.Header, "Logit after temperature"));
+        Assert.Equal(beforeTemperature.DisplayIndex + 1, afterTemperature.DisplayIndex);
         var label = (TextBlock)window.FindName("RandomDrawLabel");
         Assert.Equal("Random draw (u): 0.52659", label.Text);
         Assert.True(label.IsVisible);
@@ -786,8 +859,9 @@ public class NativeTraceTests
         }
         CheckCells(row, ("Sampling probability", "0.25"), ("CDF", "0.75"),
             ("Range start (inclusive)", "0.5"), ("Range end (exclusive)", "0.75"),
-            ("Raw logit", "28.00403"), ("Raw probability", "0.0314"), ("Text (UTF-8 preview)", " world"));
-        var textColumn = grid.Columns[1];
+            ("Logit before temperature", "28.00403"), ("Logit after temperature", "56.00807"),
+            ("Raw probability", "0.0314"), ("Text (UTF-8 preview)", " world"));
+        var textColumn = Assert.Single(grid.Columns, column => Equals(column.Header, "Text (UTF-8 preview)"));
         Assert.True(textColumn.ActualWidth >= 120);
         Assert.True(textColumn.GetCellContent(row).ActualWidth > 0);
         tokens.SelectedIndex = 1;
@@ -801,6 +875,21 @@ public class NativeTraceTests
         tokens.SelectedIndex = -1;
         Assert.Equal("Random draw (u): no token selected.", label.Text);
         Assert.Empty(grid.Items.Cast<object>());
+        Add("ThinkingToken", ("OutputIndex", "2"), ("TokenId", "151667"), ("Kind", "start"),
+            ("ReasoningTokens", "1"), ("Forced", "False"));
+        Add("ThinkingToken", ("OutputIndex", "3"), ("TokenId", "151668"), ("Kind", "end"),
+            ("ReasoningTokens", "2"), ("Forced", "True"));
+        typeof(MainWindow).GetMethod("RefreshViews", binding)!.Invoke(window, null);
+        foreach (var (index, marker) in new[] { (2, "<think>"), (3, "</think>") })
+        {
+            tokens.SelectedIndex = index;
+            Pump();
+            Assert.Contains(marker, Assert.IsType<TokenStep>(tokens.SelectedItem).Display);
+            var details = (RichTextBox)window.FindName("SelectionDetails");
+            var displayed = new TextRange(details.Document.ContentStart, details.Document.ContentEnd).Text;
+            Assert.Contains(marker, displayed);
+            Assert.Contains("THINKING", displayed);
+        }
     }
 
     private static void CheckCaptureToolbar(MainWindow window)
@@ -810,7 +899,7 @@ public class NativeTraceTests
         Assert.IsType<DockPanel>(workspace.Parent);
         var toolbar = Assert.IsType<StackPanel>(window.FindName("CaptureToolbar"));
         var logo = (Image)window.FindName("BrandLogo");
-        var buttons = new[] { "OpenButton", "LiveButton", "StopButton", "CaptureOptionsButton", "HelpButton" }
+        var buttons = new[] { "OpenButton", "LiveButton", "StopButton", "ClearEventsButton", "CaptureOptionsButton", "HelpButton" }
             .Select(name => Assert.IsType<Button>(window.FindName(name))).ToArray();
         void CheckPlacement()
         {
@@ -839,11 +928,12 @@ public class NativeTraceTests
         CheckPlacement();
         window.Width = width;
         Pump();
-        buttons[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var captureOptions = (Button)window.FindName("CaptureOptionsButton");
+        captureOptions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
-        var menu = Assert.IsType<ContextMenu>(buttons[3].ContextMenu);
+        var menu = Assert.IsType<ContextMenu>(captureOptions.ContextMenu);
         Assert.True(menu.IsOpen);
-        Assert.Same(buttons[3], menu.PlacementTarget);
+        Assert.Same(captureOptions, menu.PlacementTarget);
         var options = menu.Items.OfType<MenuItem>().Where(item => item.IsCheckable).ToArray();
         Assert.Equal(5, options.Length);
         foreach (var option in options)
@@ -862,7 +952,7 @@ public class NativeTraceTests
             Assert.Equal(original, option.IsChecked);
         }
         menu.IsOpen = false;
-        buttons[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        captureOptions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Pump();
         Assert.True(menu.IsOpen);
         Assert.False(((MenuItem)window.FindName("RecordFile")).IsChecked);
@@ -901,8 +991,8 @@ public class NativeTraceTests
             .Invoke(window, [menu, new RoutedEventArgs()]);
         Rebuild();
         Assert.Empty(requests.Items.Cast<object>());
-        Assert.Equal(43, EventItems(menu).Count());
-        Assert.Equal(7, menu.Items.OfType<MenuItem>().Count(item => item.Items.Count > 0));
+        Assert.Equal(47, EventItems(menu).Count());
+        Assert.Equal(8, menu.Items.OfType<MenuItem>().Count(item => item.Items.Count > 0));
         Assert.Contains(EventItems(menu), item => item.Tag as string == "TensorGpuAllocationFailed");
         Assert.Contains(EventItems(menu), item => item.Tag as string == "DecisionQuestionStop");
         Assert.Contains(EventItems(menu), item => item.Tag as string == "FileRead");
@@ -949,7 +1039,7 @@ public class NativeTraceTests
         typeof(MainWindow).GetMethod("Begin", binding)!.Invoke(window, [new TraceInput()]);
         typeof(MainWindow).GetMethod("Drain", binding)!.Invoke(window, null);
         Rebuild();
-        Assert.Equal(43, EventItems(menu).Count());
+        Assert.Equal(47, EventItems(menu).Count());
         Assert.All(EventItems(menu), item => Assert.True(item.IsChecked));
     }
 
@@ -1028,8 +1118,8 @@ public class NativeTraceTests
         typeof(MainWindow).GetMethod("RefreshViews", binding)!.Invoke(window, null);
         Assert.Same(selected, questions.SelectedItem);
         Assert.Equal(2, candidates.Items.Count);
-        Assert.Contains("sensitive", ((TextBox)window.FindName("DecisionDetails")).Text);
-        Assert.Contains("Reused: 1", ((TextBox)window.FindName("DecisionDetails")).Text);
+        const string expectedDetails = "Question object\n{\"name\":\"sensitive\"}\n\nRendered prompt sent to the model\nprompt";
+        Assert.Equal(expectedDetails, ((TextBox)window.FindName("DecisionDetails")).Text);
         CheckRecordNavigation(window, candidates);
         CheckHorizontalScrolling(candidates);
         var events = (DataGrid)window.FindName("EventsGrid");
@@ -1039,7 +1129,7 @@ public class NativeTraceTests
         Assert.Contains("BZ", new TextRange(details.Document.ContentStart, details.Document.ContentEnd).Text);
         Assert.Empty(((ListBox)window.FindName("TokensList")).Items.Cast<object>());
         questions.SelectedIndex = 3;
-        Assert.Contains("unavailable", ((TextBox)window.FindName("DecisionDetails")).Text);
+        Assert.Equal(expectedDetails, ((TextBox)window.FindName("DecisionDetails")).Text);
         Assert.Empty(candidates.Items.Cast<object>());
         requests.SelectedIndex = 1;
         Assert.Empty(questions.Items.Cast<object>());

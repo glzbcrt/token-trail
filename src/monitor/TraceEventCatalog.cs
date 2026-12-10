@@ -20,6 +20,7 @@ public static class TraceEventCatalog
             "KvCachePrefixReuse", "KvCacheEntryAdded", "KvCacheUsed",
             "KvCachePromptTokenText", "KvCacheGeneratedTokenText"
         ],
+        ["Thinking"] = ["ThinkingStart", "ThinkingToken", "ThinkingBudgetReached", "ThinkingStop"],
         ["Text heads"] =
         [
             "TextHeadStart", "TextHeadPrefillStart", "TextHeadPrefillStop", "TextHeadApplyStart",

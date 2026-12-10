@@ -8,7 +8,8 @@
 
 /* Host-side selection policy: temperature zero is greedy; top_k zero disables
    that filter. Positive-temperature sampling applies top-k before top-p. */
-typedef struct {
+typedef struct
+{
     double temperature;
     int top_k;
     double top_p;
@@ -20,7 +21,8 @@ typedef struct Sampler Sampler;
 /* Optional observations of the actual selection, not a second sampling pass.
    Candidate probabilities follow raw-logit rank with lowest-ID tie breaks.
    Forced tokens bypass the sampler and have no corresponding diagnostics. */
-typedef struct {
+typedef struct
+{
     uint64_t state_before;
     uint64_t state_after;
     bool random_draw;
@@ -38,8 +40,7 @@ SamplingSettings sampling_defaults(bool enable_thinking);
 
 /* Each sampler owns its settings and random state. NULL seed requests a Windows
    OS-generated seed; sampler_seed returns the effective seed for replay. */
-bool sampler_open(const SamplingSettings *settings, const uint32_t *seed,
-                  Sampler **sampler, char *error);
+bool sampler_open(const SamplingSettings *settings, const uint32_t *seed, Sampler **sampler, char *error);
 uint32_t sampler_seed(const Sampler *sampler);
 void sampler_close(Sampler *sampler);
 
@@ -48,8 +49,7 @@ void sampler_close(Sampler *sampler);
    Optional probabilities has count entries and receives the final filtered,
    normalized distribution; selection does not run the model or update KV.
    Optional diagnostics observes the same draw without advancing it again. */
-bool sampler_select(Sampler *sampler, const float *logits, int count,
-                    int *token_id, double *probabilities,
+bool sampler_select(Sampler *sampler, const float *logits, int count, int *token_id, double *probabilities,
                     SamplerDiagnostics *diagnostics, char *error);
 
 #endif

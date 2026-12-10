@@ -97,8 +97,8 @@
 
 /* Model loader resource bounds, independent of serialized tensor dimensions. */
 #define MODEL_CONFIG_BYTE_LIMIT (1024 * 1024) /* 1 MiB config.json ceiling. */
-#define MODEL_TENSOR_NAME_CAPACITY 96 /* Longest supported tensor name + NUL fits. */
-#define MODEL_WEIGHT_READ_BYTES 65536 /* 64 KiB BF16 conversion batch, on stack. */
+#define MODEL_TENSOR_NAME_CAPACITY 96         /* Longest supported tensor name + NUL fits. */
+#define MODEL_WEIGHT_READ_BYTES 65536         /* 64 KiB BF16 conversion batch, on stack. */
 /* Three global descriptors: embedding, optional tied head, and final norm.
  * Each layer adds the descriptors enumerated by BlockWeight in model.h. */
 #define MODEL_GLOBAL_TENSOR_COUNT 3
@@ -116,20 +116,20 @@
 /* Inverse byte-to-Unicode mapping storage; mapped code points are below 512. */
 #define TOKENIZER_BYTE_CODEPOINT_LIMIT 512
 #define TOKENIZER_ASSET_BYTE_LIMIT (64 * 1024 * 1024) /* 64 MiB tokenizer.json. */
-#define TOKENIZER_MERGE_LIMIT 1000000 /* Parser allocation bound, not merge rank. */
-#define TOKENIZER_ADDED_TOKEN_LIMIT 1024 /* Asset-entry allocation bound. */
-#define TOKENIZER_INITIAL_ENCODING_CAPACITY 256 /* IDs; doubles as needed. */
-#define TOKENIZER_MIN_TABLE_CAPACITY 16 /* Power-of-two open-addressed tables. */
+#define TOKENIZER_MERGE_LIMIT 1000000                 /* Parser allocation bound, not merge rank. */
+#define TOKENIZER_ADDED_TOKEN_LIMIT 1024              /* Asset-entry allocation bound. */
+#define TOKENIZER_INITIAL_ENCODING_CAPACITY 256       /* IDs; doubles as needed. */
+#define TOKENIZER_MIN_TABLE_CAPACITY 16               /* Power-of-two open-addressed tables. */
 
 /* One-dimensional CUDA launch size, not hidden width or generation budget. */
 #define CUDA_THREADS_PER_BLOCK 256
 
 /* Loopback HTTP defaults/resource bounds; they do not enable parallel decode. */
 #define SERVER_DEFAULT_PORT 8080
-#define SERVER_MAX_PORT 65535u /* Largest TCP port; zero requests an OS port. */
-#define SERVER_WORKER_COUNT 8 /* HTTP workers; only one generation is admitted. */
-#define SERVER_REQUEST_TIMEOUT_MS 30000 /* Separate absolute header/body budgets. */
-#define SERVER_HEADER_BYTE_LIMIT 16384 /* CivetWeb's 16 KiB HTTP-header bound. */
+#define SERVER_MAX_PORT 65535u                      /* Largest TCP port; zero requests an OS port. */
+#define SERVER_WORKER_COUNT 8                       /* HTTP workers; only one generation is admitted. */
+#define SERVER_REQUEST_TIMEOUT_MS 30000             /* Separate absolute header/body budgets. */
+#define SERVER_HEADER_BYTE_LIMIT 16384              /* CivetWeb's 16 KiB HTTP-header bound. */
 #define SERVER_BODY_BYTE_LIMIT TOKENIZER_TEXT_LIMIT /* 1 MiB decoded HTTP body. */
 
 #endif

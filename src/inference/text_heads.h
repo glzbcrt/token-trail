@@ -6,16 +6,22 @@
 
 #define TEXT_HEAD_DEMO_SEED UINT64_C(42)
 
-typedef enum { TEXT_HEAD_EMBEDDING, TEXT_HEAD_SCORE } TextHead;
+typedef enum
+{
+    TEXT_HEAD_EMBEDDING,
+    TEXT_HEAD_SCORE
+} TextHead;
 
-typedef struct {
+typedef struct
+{
     int *token_ids;
     int count;
     char *text;
     size_t length;
 } TextHeadRequest;
 
-typedef struct {
+typedef struct
+{
     double embedding[MODEL_HIDDEN_SIZE];
     double score;
     double source_l2_norm;

@@ -289,7 +289,7 @@ class ContextSizeTests(unittest.TestCase):
                     for invalid, combined in (
                         ({**boundary, "max_tokens": available + 1}, True),
                         ({**base, "max_tokens": capacity + 1}, False),
-                        ({**base, "max_reasoning_tokens": capacity + 1}, False),
+                        ({**base, "enable_thinking": True, "max_reasoning_tokens": capacity + 1}, False),
                     ):
                         status, report = http_request(port, "POST", path, json.dumps(invalid))
                         self.assertEqual(status, 400, report)
@@ -455,7 +455,7 @@ class EtwTests(unittest.TestCase):
                     status, report = http_request(port, "POST", "/v1/chat/logits", json.dumps(request))
                     self.assertEqual(status, 200, report)
                     reports.append(report)
-                prompt = reports[0]["prompt"]["text"]
+                prompt = reports[0]["debug"]["raw_model_input"]
                 for path, text in (
                     ("/v1/embeddings", prompt), ("/v1/score", prompt),
                     ("/v1/embeddings", "Zebra"),
@@ -586,7 +586,7 @@ class EtwTests(unittest.TestCase):
                     self.assertEqual(fields["Truncated"], "false")
                 return b"".join(bytes.fromhex(fields["Bytes"].removeprefix("0x")) for fields in chunks)
             import unicodedata
-            expected = generation["prompt"]["text"] if request_index == 0 else "cafe\u0301\x00\U0001f30d"
+            expected = generation["debug"]["raw_model_input"] if request_index == 0 else "cafe\u0301\x00\U0001f30d"
             self.assertEqual(token_bytes("KvCachePromptTokenText"),
                              unicodedata.normalize("NFC", expected).encode("utf-8"))
             generated = token_bytes("KvCacheGeneratedTokenText")
@@ -682,7 +682,7 @@ class EtwTests(unittest.TestCase):
                 for method, path, payload, expected in cases:
                     status, report = http_request(port, method, path, payload)
                     self.assertEqual(status, expected, report)
-                rendered_prompt = report["prompt"]["text"]
+                rendered_prompt = report["debug"]["raw_model_input"]
         starts = [(activity, fields) for activity, name, fields in events if name == "HttpRequestStart"]
         stops = {activity: fields for activity, name, fields in events if name == "HttpRequestStop"}
         self.assertEqual(len(starts), len(cases))
@@ -716,7 +716,7 @@ class EtwTests(unittest.TestCase):
         cases = [
             {"max_tokens": 8, "seed": 7},
             {"max_tokens": 4, "seed": 7, "temperature": 0,
-             "enable_thinking": True, "max_reasoning_tokens": 0},
+             "enable_thinking": True, "max_reasoning_tokens": 2},
             {"max_tokens": 1, "temperature": 1, "top_k": 0, "top_p": 1},
         ]
         reports = []
@@ -772,6 +772,28 @@ class EtwTests(unittest.TestCase):
             self.assertEqual(len(rows("SamplingStart")), count)
             samples = rows("SamplingStop")
             self.assertEqual(len(samples), count)
+            thinking_tokens = rows("ThinkingToken")
+            if report["usage"]["reasoning_tokens"]:
+                self.assertEqual(len(rows("ThinkingStart")), 1)
+                self.assertEqual(len(rows("ThinkingStop")), 1)
+                self.assertEqual(len(thinking_tokens), report["usage"]["reasoning_tokens"])
+                self.assertEqual([int(row["ReasoningTokens"]) for row in thinking_tokens],
+                                 list(range(1, len(thinking_tokens) + 1)))
+                for row in thinking_tokens:
+                    self.assertEqual(int(row["TokenId"]),
+                                     tokens[int(row["OutputIndex"])]["selected_token_id"])
+                thinking_stop, = rows("ThinkingStop")
+                self.assertEqual(int(thinking_stop["ReasoningTokens"]), report["usage"]["reasoning_tokens"])
+                self.assertGreaterEqual(float(thinking_stop["ElapsedMs"]), 0)
+                if rows("ThinkingBudgetReached"):
+                    reached, = rows("ThinkingBudgetReached")
+                    self.assertEqual(int(reached["ReasoningTokens"]) + 1, int(reached["MaxReasoningTokens"]))
+                    self.assertEqual(thinking_stop["Reason"], "reasoning_budget")
+                    self.assertEqual(thinking_stop["Completed"], "true")
+                    self.assertEqual(thinking_tokens[-1]["Kind"], "end")
+                    self.assertEqual(thinking_tokens[-1]["Forced"], "true")
+            else:
+                self.assertFalse(any(name.startswith("Thinking") for name, _ in group))
             candidates = rows("TokenCandidate")
             self.assertEqual(len(candidates), count * 20)
             state = report["seed"]
@@ -825,6 +847,36 @@ class EtwTests(unittest.TestCase):
                 for actual, expected in zip(top, expected_probabilities):
                     self.assertAlmostEqual(float(actual["SamplingProbability"]), expected, delta=1e-6)
                 self.assertGreater(float(sample["SelectionProbability"]), 0)
+
+    def test_thinking_summary_events_cover_forced_and_unfinished_blocks(self):
+        if not ETW_ENABLED:
+            self.skipTest("Use --etw with permission to control ETW sessions.")
+        cases = [
+            ({"max_tokens": 3, "max_reasoning_tokens": 2}, "reasoning_budget", True, 2),
+            ({"max_tokens": 1}, "max_tokens", False, 1),
+        ]
+        with etw_capture("0x2") as events:
+            with running_server() as port:
+                for settings, _, _, _ in cases:
+                    status, report = http_request(port, "POST", "/v1/chat/completions", json.dumps({
+                        "messages": [{"role": "user", "content": "Reply OK."}],
+                        "enable_thinking": True, "temperature": 0, "seed": 7, **settings,
+                    }))
+                    self.assertEqual(status, 200, report)
+        groups = {}
+        for activity, name, fields in events:
+            groups.setdefault(activity, []).append((name, fields))
+        self.assertEqual(len(groups), len(cases))
+        for group, (_, reason, completed, count) in zip(groups.values(), cases):
+            starts = [fields for name, fields in group if name == "ThinkingStart"]
+            stops = [fields for name, fields in group if name == "ThinkingStop"]
+            self.assertEqual(len(starts), 1)
+            self.assertEqual(len(stops), 1)
+            self.assertEqual(stops[0]["Reason"], reason)
+            self.assertEqual(stops[0]["Completed"], str(completed).lower())
+            self.assertEqual(int(stops[0]["ReasoningTokens"]), count)
+            self.assertFalse(any(name == "ThinkingToken" for name, _ in group))
+            self.assertEqual(any(name == "ThinkingBudgetReached" for name, _ in group), completed)
 
     def test_summary_keyword_omits_verbose_token_events(self):
         if not ETW_ENABLED:
@@ -1145,11 +1197,16 @@ class ServerTests(unittest.TestCase):
             "<|im_start|>assistant\n<think>\n\n</think>\n\n"
         )
         for report in (completion, logits, kv):
-            self.assertEqual(report["prompt"]["text"], expected_prompt)
+            self.assertNotIn("prompt", report)
+            self.assertEqual(set(report["debug"]), {"raw_model_input", "raw_model_output"})
+            self.assertEqual(report["debug"]["raw_model_input"], expected_prompt)
+            self.assertEqual(report["debug"]["raw_model_output"], "OK.<|im_end|>")
+        self.assertNotIn("response", completion)
         self.assertEqual(completion["choices"][0]["message"]["content"], "OK.")
         self.assertEqual(completion["choices"][0]["finish_reason"], "stop")
         for inspection in (logits, kv):
             self.assertEqual(inspection["response"]["text"], "OK.")
+            self.assertNotIn("raw_text", inspection["response"])
             self.assertEqual(inspection["usage"], completion["usage"])
             self.assertEqual(inspection["usage"]["reasoning_tokens"], 0)
             self.assertEqual(
@@ -1181,25 +1238,32 @@ class ServerTests(unittest.TestCase):
             "enable_thinking": True, "temperature": 0, "seed": 7,
         }
         for settings, expected in (
-            ({"max_tokens": 2}, 1),
-            ({"max_tokens": 8, "max_reasoning_tokens": 0}, 0),
-            ({"max_tokens": 8, "max_reasoning_tokens": 1}, 1),
+            ({"max_tokens": 2}, 2),
+            ({"max_tokens": 3, "max_reasoning_tokens": 2}, 2),
+            ({"max_tokens": 8, "max_reasoning_tokens": 3}, 3),
         ):
             request = {**base, **settings}
             completion = self.post("/v1/chat/completions", request)
             logits = self.post("/v1/chat/logits", request)
             kv = self.post("/v1/chat/kv-cache", request)
+            selected_bytes = bytes(
+                byte for token in logits["response"]["tokens"] for byte in token["token_bytes"]
+            )
             for report in (completion, logits, kv):
+                self.assertEqual(report["debug"]["raw_model_output"], selected_bytes.decode("utf-8", errors="replace"))
+                self.assertTrue(report["debug"]["raw_model_output"].startswith("<think>"))
+                self.assertNotIn("prompt", report)
                 self.assertEqual(report["usage"]["reasoning_tokens"], expected)
                 self.assertEqual(report["usage"], completion["usage"])
-                self.assertEqual(report["prompt"]["text"], (
+                self.assertEqual(report["debug"]["raw_model_input"], (
                     "<|im_start|>user\nReply with only the word OK.<|im_end|>\n"
                     "<|im_start|>assistant\n"
                 ))
             if "max_reasoning_tokens" in settings:
                 tokens = logits["response"]["tokens"]
                 self.assertEqual(tokens[0]["selected_token_id"], 151667)
-                self.assertEqual(tokens[expected + 1]["selected_token_id"], 151668)
+                self.assertEqual(tokens[expected - 1]["selected_token_id"], 151668)
+                self.assertLessEqual(report["usage"]["reasoning_tokens"], settings["max_reasoning_tokens"])
                 raw_reason, marker, answer = logits["response"]["text"][7:].partition("</think>")
                 self.assertEqual(marker, "</think>")
                 self.assertEqual(completion["choices"][0]["message"]["reasoning_content"], raw_reason)
@@ -1208,6 +1272,33 @@ class ServerTests(unittest.TestCase):
             else:
                 self.assertEqual(completion["choices"][0]["finish_reason"], "length")
                 self.assertEqual(completion["choices"][0]["message"]["content"], "")
+
+    def test_reasoning_budget_validation_and_disabled_thinking_ignore_the_budget(self):
+        base = {
+            "messages": [{"role": "user", "content": "Reply OK."}],
+            "max_tokens": 3, "temperature": 0, "seed": 7,
+        }
+        for path in ("/v1/chat/completions", "/v1/chat/logits", "/v1/chat/kv-cache"):
+            for budget in (0, 1, 3, 4, -1, 2.5, True, None, "2", {}, []):
+                with self.subTest(path=path, invalid_budget=budget):
+                    status, report = http_request(self.port, "POST", path, json.dumps({
+                        **base, "enable_thinking": True, "max_reasoning_tokens": budget,
+                    }))
+                    self.assertEqual(status, 400, report)
+                    self.assertEqual(report["error"]["code"], "invalid_request")
+                    self.assertIn("max_tokens must be greater", report["error"]["message"])
+            baseline = self.post(path, {**base, "enable_thinking": False})
+            for budget in (0, 1, 3, 1000000, -1, 2.5, True, None, "ignored", {}, []):
+                with self.subTest(path=path, ignored_budget=budget):
+                    report = self.post(path, {
+                        **base, "enable_thinking": False, "max_reasoning_tokens": budget,
+                    })
+                    self.assertEqual(report["usage"], baseline["usage"])
+                    self.assertEqual(report["usage"]["reasoning_tokens"], 0)
+                    if path == "/v1/chat/completions":
+                        self.assertEqual(report["choices"], baseline["choices"])
+                    else:
+                        self.assertEqual(report["response"], baseline["response"])
 
     def test_formatted_prompt_preserves_history_unicode_and_embedded_nul(self):
         request = {
@@ -1228,7 +1319,9 @@ class ServerTests(unittest.TestCase):
         )
         for path in ("/v1/chat/completions", "/v1/chat/logits", "/v1/chat/kv-cache"):
             with self.subTest(path=path):
-                self.assertEqual(self.post(path, request)["prompt"]["text"], expected_prompt)
+                report = self.post(path, request)
+                self.assertNotIn("prompt", report)
+                self.assertEqual(report["debug"]["raw_model_input"], expected_prompt)
 
     def test_tool_call_round_trip_and_inspection(self):
         request = {
@@ -1260,8 +1353,10 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(call["function"]["name"], "get_order_status")
                 self.assertEqual(json.loads(call["function"]["arguments"]), expected)
                 self.assertEqual(report["usage"], completion["usage"])
-                self.assertEqual(report["prompt"]["text"], completion["prompt"]["text"])
-                self.assertIn("# Tools\n", report["prompt"]["text"])
+                self.assertEqual(report["debug"], completion["debug"])
+                self.assertIn("<tool_call>", report["debug"]["raw_model_output"])
+                self.assertTrue(report["debug"]["raw_model_output"].endswith("<|im_end|>"))
+                self.assertIn("# Tools\n", report["debug"]["raw_model_input"])
                 if index:
                     self.assertIn("<tool_call>", report["response"]["text"])
         self.assertEqual(reports[1]["response"]["text"], reports[2]["response"]["text"])
@@ -1276,7 +1371,7 @@ class ServerTests(unittest.TestCase):
                 {"role": "tool", "tool_call_id": message["tool_calls"][0]["id"], "content": tool_result},
             ],
         })
-        self.assertIn("\n<tool_response>\n" + tool_result + "\n</tool_response>", continued["prompt"]["text"])
+        self.assertIn("\n<tool_response>\n" + tool_result + "\n</tool_response>", continued["debug"]["raw_model_input"])
         self.assertEqual(continued["choices"][0]["finish_reason"], "stop")
         self.assertNotIn("tool_calls", continued["choices"][0]["message"])
         self.assertIn("delayed", continued["choices"][0]["message"]["content"].lower())
@@ -1287,9 +1382,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(truncated["choices"][0]["finish_reason"], "length")
         self.assertNotIn("tool_calls", truncated["choices"][0]["message"])
         self.assertIn("<tool_call>", truncated["choices"][0]["message"]["content"])
+        self.assertEqual(truncated["debug"]["raw_model_output"], truncated["choices"][0]["message"]["content"])
 
         disabled = self.post("/v1/chat/completions", {**request, "tool_choice": "none", "max_tokens": 1})
-        self.assertNotIn("# Tools\n", disabled["prompt"]["text"])
+        self.assertNotIn("# Tools\n", disabled["debug"]["raw_model_input"])
         self.assertNotIn("tool_calls", disabled["choices"][0]["message"])
         thinking = self.post("/v1/chat/completions", {
             **request, "enable_thinking": True, "max_tokens": 256,
@@ -1322,7 +1418,7 @@ class ServerTests(unittest.TestCase):
 
     def test_tool_history_with_later_user_and_original_budgets(self):
         request = {
-            "max_tokens": 20, "enable_thinking": True, "max_reasoning_tokens": 50, "seed": 8,
+            "max_tokens": 20, "enable_thinking": True, "max_reasoning_tokens": 19, "seed": 8,
             "messages": [
                 {"role": "system", "content": "Help customers with orders and refunds. "
                  "Use tools for accurate information and obtain confirmation before refunds."},
@@ -1353,9 +1449,9 @@ class ServerTests(unittest.TestCase):
                 report = self.post(path, request)
                 self.assertIn(
                     '<tool_call>\n{"name": "get_order_status", "arguments": '
-                    '{"order_id":"ORD-10245"}}\n</tool_call>', report["prompt"]["text"],
+                    '{"order_id":"ORD-10245"}}\n</tool_call>', report["debug"]["raw_model_input"],
                 )
-                self.assertIn("\n<tool_response>\n", report["prompt"]["text"])
+                self.assertIn("\n<tool_response>\n", report["debug"]["raw_model_input"])
                 self.assertLessEqual(report["usage"]["completion_tokens"], 20)
 
     def test_completed_generation_releases_slot_before_sending_response(self):
@@ -1381,7 +1477,7 @@ class ServerTests(unittest.TestCase):
         base = {"messages": [{"role": "user", "content": "Reply OK."}], "max_tokens": 1, "seed": 7}
         for path in ("/v1/chat/completions", "/v1/chat/logits", "/v1/chat/kv-cache"):
             for invalid in (
-                {**base, "max_reasoning_tokens": -1},
+                {**base, "enable_thinking": True, "max_reasoning_tokens": -1},
                 {**base, "max_tokens": 0},
                 {**base, "stream": True},
                 {**base, "unknown": 1},

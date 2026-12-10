@@ -33,8 +33,21 @@ public class DecisionTests
         Assert.Equal(0.8, row.Probability);
         Assert.True(row.Selected);
         Assert.Empty(capture.Questions[0].Candidates);
-        Assert.Contains("not a trained decision head", capture.Questions[1].Details);
-        Assert.Contains("unavailable", capture.Questions[1].Details);
+        Assert.StartsWith("Question object\n{\"name\":\"second\"}", capture.Questions[1].Details);
+        Assert.Contains("No rendered question prompt captured.", capture.Questions[1].Details);
+    }
+
+    [Fact]
+    public void QuestionDetailsOnlyShowTheQuestionObjectAndRenderedPrompt()
+    {
+        var question = new DecisionQuestionCapture(0);
+        const string definition = "{\"type\":\"predicate\",\"name\":\"replacement_offered\"}";
+        const string prompt = "<|im_start|>user\nWas a replacement offered?<|im_end|>\n<|im_start|>assistant\n";
+        question.Add(Chunk(0, "definition", definition));
+        question.Add(Chunk(0, "prompt", prompt));
+        question.Add(Record("DecisionQuestionStart", ("Type", "predicate"), ("PromptTokens", "104")));
+        question.Add(Record("DecisionQuestionStop", ("Success", "True"), ("Value", "0.75")));
+        Assert.Equal($"Question object\n{definition}\n\nRendered prompt sent to the model\n{prompt}", question.Details);
     }
 
     [Fact]
@@ -62,6 +75,7 @@ public class DecisionTests
         capture.Add(Chunk(0, "definition", "other"));
         Assert.True(capture.Questions[0].Definition.Malformed);
         Assert.False(capture.Questions[0].Definition.Complete);
+        Assert.Contains("Inconsistent question definition data", capture.Questions[0].Details);
         var request = new RequestTrace(Guid.NewGuid(), 1, DateTime.UtcNow)
         {
             HttpStart = Record("HttpRequestStart", ("Path", "/v1/decisions"))

@@ -27,13 +27,18 @@ static HANDLE stop_event;
 static void *http_thread_initialized(const struct mg_context *context, int thread_type)
 {
     (void)context;
-    if (thread_type == 0) {
+
+    if (thread_type == 0)
+    {
         (void)SetThreadDescription(GetCurrentThread(), L"main");
-    } else if (thread_type == 1) {
+    }
+    else if (thread_type == 1)
+    {
         wchar_t name[32];
         swprintf_s(name, sizeof(name) / sizeof(name[0]), L"worker-%lu", GetCurrentThreadId());
         (void)SetThreadDescription(GetCurrentThread(), name);
     }
+
     return NULL;
 }
 
@@ -50,26 +55,39 @@ static void request_log(const struct mg_connection *connection, LARGE_INTEGER st
     QueryPerformanceCounter(&finished);
     QueryPerformanceFrequency(&frequency);
     const struct mg_request_info *request = mg_get_request_info(connection);
-    double milliseconds = (double)(finished.QuadPart - started.QuadPart) * 1000.0 /
-        (double)frequency.QuadPart;
+    double milliseconds = (double)(finished.QuadPart - started.QuadPart) * 1000.0 / (double)frequency.QuadPart;
     SYSTEMTIME timestamp;
     GetSystemTime(&timestamp);
-    printf("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ %s %s %.3f ms\n",
-           (unsigned int)timestamp.wYear, (unsigned int)timestamp.wMonth,
-           (unsigned int)timestamp.wDay, (unsigned int)timestamp.wHour,
-           (unsigned int)timestamp.wMinute, (unsigned int)timestamp.wSecond,
-           (unsigned int)timestamp.wMilliseconds,
+    printf("%04u-%02u-%02uT%02u:%02u:%02u.%03uZ %s %s %.3f ms\n", (unsigned int)timestamp.wYear,
+           (unsigned int)timestamp.wMonth, (unsigned int)timestamp.wDay, (unsigned int)timestamp.wHour,
+           (unsigned int)timestamp.wMinute, (unsigned int)timestamp.wSecond, (unsigned int)timestamp.wMilliseconds,
            request->request_method == NULL ? "UNKNOWN" : request->request_method,
            request->request_uri == NULL ? "-" : request->request_uri, milliseconds);
     fflush(stdout);
 }
 
-enum { SERVER_READY, SERVER_BUSY, SERVER_FAILED, SERVER_STOPPING };
-typedef enum { CHAT_COMPLETION, CHAT_LOGITS, CHAT_KV_CACHE, TEXT_EMBEDDING, TEXT_SCORE, DECISIONS } InferenceOutput;
+enum
+{
+    SERVER_READY,
+    SERVER_BUSY,
+    SERVER_FAILED,
+    SERVER_STOPPING
+};
+
+typedef enum
+{
+    CHAT_COMPLETION,
+    CHAT_LOGITS,
+    CHAT_KV_CACHE,
+    TEXT_EMBEDDING,
+    TEXT_SCORE,
+    DECISIONS
+} InferenceOutput;
 
 /* Process-lifetime resident model execution state. Atomic state admits only one
    request to the shared tokenizer/decoder; worker threads are not parallel decode. */
-typedef struct {
+typedef struct
+{
     Tokenizer *tokenizer;
     GpuDecoder *decoder;
     int context_size;
@@ -80,7 +98,8 @@ typedef struct {
 /* Stack-owned cancellation context for one active request. The connection view
    is borrowed until its handler returns; disconnected distinguishes recovery
    from a numerical/CUDA failure that must permanently fail the server. */
-typedef struct {
+typedef struct
+{
     Server *server;
     const struct mg_request_info *connection;
     bool disconnected;
@@ -92,22 +111,34 @@ static int send_text(struct mg_connection *connection, int status, const char *j
     mg_disable_connection_keep_alive(connection);
     const char *allow = "";
     size_t sent = 0;
-    if (status == 405) {
+
+    if (status == 405)
+    {
         const char *uri = mg_get_request_info(connection)->local_uri;
         allow = uri != NULL && strcmp(uri, "/health") == 0 ? "Allow: GET\r\n" : "Allow: POST\r\n";
     }
+
     int headers = mg_printf(connection,
-                  "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
-                  "Content-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s\r\n",
-                  status, mg_get_response_code_text(connection, status), length, allow);
-    if (headers > 0) {
-        while (sent < length) {
+                            "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
+                            "Content-Length: %zu\r\nConnection: close\r\nCache-Control: no-store\r\n%s\r\n",
+                            status, mg_get_response_code_text(connection, status), length, allow);
+    if (headers > 0)
+    {
+        while (sent < length)
+        {
             int written = mg_write(connection, json + sent, length - sent);
-            if (written <= 0) { break; }
+
+            if (written <= 0)
+            {
+                break;
+            }
+
             sent += (size_t)written;
         }
     }
+
     engine_etw_http_response(sent, headers > 0 && sent == length);
+
     return status;
 }
 
@@ -115,42 +146,55 @@ static int send_text(struct mg_connection *connection, int status, const char *j
 static int send_json(struct mg_connection *connection, int status, cJSON *value)
 {
     char *text = value == NULL ? NULL : cJSON_PrintUnformatted(value);
-    if (text == NULL) {
-        status = send_text(connection, 500, "{\"error\":{\"message\":\"Cannot allocate response JSON.\","
+
+    if (text == NULL)
+    {
+        status = send_text(connection, 500,
+                           "{\"error\":{\"message\":\"Cannot allocate response JSON.\","
                            "\"type\":\"server_error\",\"code\":\"allocation_failed\"}}");
-    } else {
+    }
+    else
+    {
         status = send_text(connection, status, text);
     }
+
     cJSON_free(text);
     cJSON_Delete(value);
+
     return status;
 }
 
-static int send_error(struct mg_connection *connection, int status,
-                      const char *type, const char *code, const char *message)
+static int send_error(struct mg_connection *connection, int status, const char *type, const char *code,
+                      const char *message)
 {
     cJSON *report = cJSON_CreateObject();
     cJSON *error = report == NULL ? NULL : cJSON_AddObjectToObject(report, "error");
+
     if (error == NULL || cJSON_AddStringToObject(error, "message", message) == NULL ||
-        cJSON_AddStringToObject(error, "type", type) == NULL ||
-        cJSON_AddStringToObject(error, "code", code) == NULL) {
+        cJSON_AddStringToObject(error, "type", type) == NULL || cJSON_AddStringToObject(error, "code", code) == NULL)
+    {
         cJSON_Delete(report);
         report = NULL;
     }
+
     return send_json(connection, status, report);
 }
 
 static int protocol_error(struct mg_connection *connection, int status, const char *message)
 {
     const struct mg_request_info *request = mg_get_request_info(connection);
-    bool owner = engine_etw_http_begin(request->request_method, request->local_uri,
-                                        request->content_length);
+    bool owner = engine_etw_http_begin(request->request_method, request->local_uri, request->content_length);
     LARGE_INTEGER started;
     QueryPerformanceCounter(&started);
-    send_error(connection, status, status < 500 ? "invalid_request_error" : "server_error",
-               "http_error", message == NULL ? "Invalid HTTP request." : message);
-    if (owner) { engine_etw_http_end(status); }
+    send_error(connection, status, status < 500 ? "invalid_request_error" : "server_error", "http_error",
+               message == NULL ? "Invalid HTTP request." : message);
+    if (owner)
+    {
+        engine_etw_http_end(status);
+    }
+
     request_log(connection, started);
+
     return 0;
 }
 
@@ -159,30 +203,52 @@ static int protocol_error(struct mg_connection *connection, int status, const ch
 static bool peer_disconnected(const struct mg_request_info *connection)
 {
     IN_ADDR remote;
-    if (InetPtonA(AF_INET, connection->remote_addr, &remote) != 1) { return false; }
+
+    if (InetPtonA(AF_INET, connection->remote_addr, &remote) != 1)
+    {
+        return false;
+    }
+
     DWORD bytes = 0;
-    if (GetExtendedTcpTable(NULL, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) !=
-        ERROR_INSUFFICIENT_BUFFER) { return false; }
+
+    if (GetExtendedTcpTable(NULL, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) != ERROR_INSUFFICIENT_BUFFER)
+    {
+        return false;
+    }
+
     MIB_TCPTABLE_OWNER_PID *table = malloc(bytes);
-    if (table == NULL) { return false; }
+
+    if (table == NULL)
+    {
+        return false;
+    }
+
     bool disconnected = false;
-    if (GetExtendedTcpTable(table, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR) {
+
+    if (GetExtendedTcpTable(table, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0) == NO_ERROR)
+    {
         /* CivetWeb does not expose its socket. Match only this process's exact
            loopback connection; a failed/racing snapshot is not cancellation. */
         disconnected = true;
         DWORD process = GetCurrentProcessId();
-        for (DWORD index = 0; index < table->dwNumEntries; ++index) {
+
+        for (DWORD index = 0; index < table->dwNumEntries; ++index)
+        {
             const MIB_TCPROW_OWNER_PID *row = &table->table[index];
+
             if (row->dwOwningPid == process && row->dwLocalAddr == htonl(INADDR_LOOPBACK) &&
                 row->dwRemoteAddr == remote.S_un.S_addr &&
                 ntohs((unsigned short)row->dwLocalPort) == connection->server_port &&
-                ntohs((unsigned short)row->dwRemotePort) == connection->remote_port) {
+                ntohs((unsigned short)row->dwRemotePort) == connection->remote_port)
+            {
                 disconnected = row->dwState != MIB_TCP_STATE_ESTAB;
                 break;
             }
         }
     }
+
     free(table);
+
     return disconnected;
 }
 
@@ -191,79 +257,99 @@ static bool peer_disconnected(const struct mg_request_info *connection)
 static bool generation_cancelled(void *context)
 {
     GenerationControl *control = context;
-    if (WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+
+    if (WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0)
+    {
         /* The worker may observe Ctrl+C before the waiting main thread wakes.
            Cancellation is shutdown, not a fatal generation failure. */
         InterlockedCompareExchange(&control->server->state, SERVER_STOPPING, SERVER_BUSY);
+
         return true;
     }
+
     control->disconnected = peer_disconnected(control->connection);
+
     return control->disconnected;
 }
 
-static bool assistant_message(cJSON *message, const GenerationRequest *request,
-                               const GenerationResult *result)
+static bool assistant_message(cJSON *message, const GenerationRequest *request, const GenerationResult *result)
 {
     bool only_whitespace = true;
-    for (size_t index = 0; index < result->content_length; ++index) {
-        if (strchr(" \t\r\n", result->content[index]) == NULL || result->content[index] == '\0') {
+
+    for (size_t index = 0; index < result->content_length; ++index)
+    {
+        if (strchr(" \t\r\n", result->content[index]) == NULL || result->content[index] == '\0')
+        {
             only_whitespace = false;
             break;
         }
     }
+
     return cJSON_AddStringToObject(message, "role", "assistant") != NULL &&
-        add_json(message, "content", result->tool_calls != NULL && only_whitespace ?
-                 cJSON_CreateNull() : json_text(result->content, result->content_length)) &&
-        (!request->enable_thinking ||
-         add_json(message, "reasoning_content", json_text(result->reasoning, result->reasoning_length))) &&
-        (result->tool_calls == NULL ||
-         add_json(message, "tool_calls", cJSON_Duplicate(result->tool_calls, true)));
+           add_json(message, "content",
+                    result->tool_calls != NULL && only_whitespace
+                        ? cJSON_CreateNull()
+                        : json_text(result->content, result->content_length)) &&
+           (!request->enable_thinking ||
+            add_json(message, "reasoning_content", json_text(result->reasoning, result->reasoning_length))) &&
+           (result->tool_calls == NULL || add_json(message, "tool_calls", cJSON_Duplicate(result->tool_calls, true)));
 }
 
 /* Adapt the native result to the chat-completion envelope, preserving actual
    usage/stop reason while adding request identity and creation time. */
-static cJSON *completion_json(Server *server, const GenerationRequest *request,
-                             const GenerationResult *result)
+static cJSON *completion_json(Server *server, const GenerationRequest *request, const GenerationResult *result)
 {
     cJSON *report = cJSON_CreateObject();
     cJSON *choices = report == NULL ? NULL : cJSON_AddArrayToObject(report, "choices");
     cJSON *choice = cJSON_CreateObject();
-    if (choices == NULL || choice == NULL || !cJSON_AddItemToArray(choices, choice)) {
+
+    if (choices == NULL || choice == NULL || !cJSON_AddItemToArray(choices, choice))
+    {
         cJSON_Delete(choice);
         cJSON_Delete(report);
+
         return NULL;
     }
+
     cJSON *message = cJSON_AddObjectToObject(choice, "message");
     cJSON *usage = cJSON_AddObjectToObject(report, "usage");
-    cJSON *prompt = cJSON_AddObjectToObject(report, "prompt");
+    cJSON *debug = cJSON_AddObjectToObject(report, "debug");
     char identifier[80];
-    snprintf(identifier, sizeof(identifier), "chatcmpl-%lu-%llu",
-             GetCurrentProcessId(), ++server->completion_id);
-    if (message == NULL || usage == NULL || prompt == NULL ||
-        !add_json(prompt, "text", json_text(request->prompt_text, request->prompt_length)) ||
+    snprintf(identifier, sizeof(identifier), "chatcmpl-%lu-%llu", GetCurrentProcessId(), ++server->completion_id);
+
+    if (message == NULL || usage == NULL || debug == NULL ||
+        !add_json(debug, "raw_model_input", json_text(request->prompt_text, request->prompt_length)) ||
+        !add_json(debug, "raw_model_output", json_text(result->raw_text, result->raw_text_length)) ||
         cJSON_AddStringToObject(report, "id", identifier) == NULL ||
         cJSON_AddStringToObject(report, "object", "chat.completion") == NULL ||
         cJSON_AddNumberToObject(report, "created", (double)time(NULL)) == NULL ||
         cJSON_AddStringToObject(report, "model", MODEL_ID) == NULL ||
         cJSON_AddNumberToObject(report, "seed", sampler_seed(request->sampler)) == NULL ||
-        cJSON_AddNumberToObject(choice, "index", 0) == NULL ||
-        !assistant_message(message, request, result) ||
+        cJSON_AddNumberToObject(choice, "index", 0) == NULL || !assistant_message(message, request, result) ||
         cJSON_AddStringToObject(choice, "finish_reason", result->finish_reason) == NULL ||
         cJSON_AddNumberToObject(usage, "prompt_tokens", request->prompt_count) == NULL ||
         cJSON_AddNumberToObject(usage, "completion_tokens", result->count) == NULL ||
         cJSON_AddNumberToObject(usage, "reasoning_tokens", result->reasoning_tokens) == NULL ||
-        cJSON_AddNumberToObject(usage, "total_tokens", request->prompt_count + result->count) == NULL) {
+        cJSON_AddNumberToObject(usage, "total_tokens", request->prompt_count + result->count) == NULL)
+    {
         cJSON_Delete(report);
+
         return NULL;
     }
+
     return report;
 }
 
 /* Like add_json, consume the child on both successful transfer and failure. */
 static bool append_json(cJSON *array, cJSON *item)
 {
-    if (item != NULL && cJSON_AddItemToArray(array, item)) { return true; }
+    if (item != NULL && cJSON_AddItemToArray(array, item))
+    {
+        return true;
+    }
+
     cJSON_Delete(item);
+
     return false;
 }
 
@@ -277,65 +363,96 @@ static cJSON *token_json(Tokenizer *tokenizer, int id, bool selected)
     char *text = NULL;
     size_t text_length = 0;
     char error[MODEL_ERROR_CAPACITY];
-    if (present && !tokenizer_decode(tokenizer, &id, 1, false, &text, &text_length, error)) {
+
+    if (present && !tokenizer_decode(tokenizer, &id, 1, false, &text, &text_length, error))
+    {
         return NULL;
     }
+
     cJSON *token = cJSON_CreateObject();
     cJSON *octets = present ? cJSON_CreateArray() : cJSON_CreateNull();
     bool created = token != NULL &&
-        cJSON_AddNumberToObject(token, selected ? "selected_token_id" : "token_id", id) != NULL &&
-        add_json(token, selected ? "selected_token_text" : "token_text",
-                 present ? json_text(text, text_length) : cJSON_CreateNull());
+                   cJSON_AddNumberToObject(token, selected ? "selected_token_id" : "token_id", id) != NULL &&
+                   add_json(token, selected ? "selected_token_text" : "token_text",
+                            present ? json_text(text, text_length) : cJSON_CreateNull());
     free(text);
-    if (!created) {
+
+    if (!created)
+    {
         cJSON_Delete(octets);
         cJSON_Delete(token);
+
         return NULL;
     }
-    if (!add_json(token, "token_bytes", octets)) {
+
+    if (!add_json(token, "token_bytes", octets))
+    {
         cJSON_Delete(token);
+
         return NULL;
     }
-    for (size_t index = 0; index < length; ++index) {
-        if (!append_json(octets, cJSON_CreateNumber(bytes[index]))) {
+
+    for (size_t index = 0; index < length; ++index)
+    {
+        if (!append_json(octets, cJSON_CreateNumber(bytes[index])))
+        {
             cJSON_Delete(token);
+
             return NULL;
         }
     }
+
     return token;
 }
 
-static cJSON *position_json(Tokenizer *tokenizer, int id, bool selected,
-                            int position, const TokenLogits *row)
+static cJSON *position_json(Tokenizer *tokenizer, int id, bool selected, int position, const TokenLogits *row)
 {
     cJSON *token = token_json(tokenizer, id, selected);
-    if (token == NULL ||
-        cJSON_AddNumberToObject(token, "position", position) == NULL ||
-        cJSON_AddNumberToObject(token, "prediction_position", position + (selected ? 0 : 1)) == NULL) {
+
+    if (token == NULL || cJSON_AddNumberToObject(token, "position", position) == NULL ||
+        cJSON_AddNumberToObject(token, "prediction_position", position + (selected ? 0 : 1)) == NULL)
+    {
         cJSON_Delete(token);
+
         return NULL;
     }
-    if (row == NULL) { return token; }
+
+    if (row == NULL)
+    {
+        return token;
+    }
+
     cJSON *logits = cJSON_AddArrayToObject(token, "logits");
-    if (logits == NULL) {
+
+    if (logits == NULL)
+    {
         cJSON_Delete(token);
+
         return NULL;
     }
-    for (int index = 0; index < GENERATION_LOGITS_TOP_COUNT; ++index) {
+
+    for (int index = 0; index < GENERATION_LOGITS_TOP_COUNT; ++index)
+    {
         const LogitCandidate *candidate = &row->candidates[index];
         cJSON *value = token_json(tokenizer, candidate->token_id, false);
-        if (value == NULL ||
-            cJSON_AddNumberToObject(value, "logit_raw_value", candidate->logit) == NULL ||
-            cJSON_AddNumberToObject(value, "probability", candidate->probability) == NULL) {
+
+        if (value == NULL || cJSON_AddNumberToObject(value, "logit_raw_value", candidate->logit) == NULL ||
+            cJSON_AddNumberToObject(value, "probability", candidate->probability) == NULL)
+        {
             cJSON_Delete(value);
             cJSON_Delete(token);
+
             return NULL;
         }
-        if (!append_json(logits, value)) {
+
+        if (!append_json(logits, value))
+        {
             cJSON_Delete(token);
+
             return NULL;
         }
     }
+
     return token;
 }
 
@@ -348,8 +465,8 @@ static cJSON *kv_json(const GenerationRequest *request, const GenerationResult *
     cJSON *cache = cJSON_CreateObject();
     cJSON *snapshots = cache == NULL ? NULL : cJSON_AddArrayToObject(cache, "snapshots");
     const char *layout[] = {"token", "layer", "kv_head", "dimension"};
-    if (snapshots == NULL ||
-        cJSON_AddNumberToObject(cache, "schema_version", 1) == NULL ||
+
+    if (snapshots == NULL || cJSON_AddNumberToObject(cache, "schema_version", 1) == NULL ||
         cJSON_AddStringToObject(cache, "dtype", "FP32") == NULL ||
         !add_json(cache, "layout", cJSON_CreateStringArray(layout, 4)) ||
         !add_json(cache, "layers", cJSON_CreateIntArray(selection->layers, selection->layer_count)) ||
@@ -363,51 +480,65 @@ static cJSON *kv_json(const GenerationRequest *request, const GenerationResult *
         cJSON_AddStringToObject(cache, "capture", request->kv.decode ? "prefill_and_decode" : "prefill") == NULL ||
         cJSON_AddNumberToObject(cache, "raw_byte_limit", KV_INSPECTION_RAW_BYTE_LIMIT) == NULL ||
         cJSON_AddNumberToObject(cache, "estimated_raw_bytes", (double)request->kv.raw_bytes) == NULL ||
-        cJSON_AddNumberToObject(cache, "captured_raw_bytes", (double)((size_t)result->kv_count * stride * 2 * sizeof(float))) == NULL ||
-        cJSON_AddNumberToObject(cache, "final_cache_length", request->prompt_count + result->count - 1) == NULL) {
+        cJSON_AddNumberToObject(cache, "captured_raw_bytes",
+                                (double)((size_t)result->kv_count * stride * 2 * sizeof(float))) == NULL ||
+        cJSON_AddNumberToObject(cache, "final_cache_length", request->prompt_count + result->count - 1) == NULL)
+    {
         cJSON_Delete(cache);
+
         return NULL;
     }
-    for (int first = 0, step = 0; first < result->kv_count; ++step) {
+
+    for (int first = 0, step = 0; first < result->kv_count; ++step)
+    {
         int count = first == 0 ? request->prompt_count : 1;
         size_t offset = (size_t)first * stride;
         cJSON *snapshot = cJSON_CreateObject();
-        if (snapshot == NULL ||
-            cJSON_AddStringToObject(snapshot, "phase", first == 0 ? "prefill" : "decode") == NULL ||
+
+        if (snapshot == NULL || cJSON_AddStringToObject(snapshot, "phase", first == 0 ? "prefill" : "decode") == NULL ||
             cJSON_AddNumberToObject(snapshot, "before_generation_step", step) == NULL ||
             cJSON_AddNumberToObject(snapshot, "start_position", first) == NULL ||
             cJSON_AddNumberToObject(snapshot, "token_count", count) == NULL ||
             cJSON_AddNumberToObject(snapshot, "cache_length", first + count) == NULL ||
-            !add_json(snapshot, "keys", cJSON_CreateFloatArray(result->kv_keys + offset, (int)((size_t)count * stride))) ||
-            !add_json(snapshot, "values", cJSON_CreateFloatArray(result->kv_values + offset, (int)((size_t)count * stride)))) {
+            !add_json(snapshot, "keys",
+                      cJSON_CreateFloatArray(result->kv_keys + offset, (int)((size_t)count * stride))) ||
+            !add_json(snapshot, "values",
+                      cJSON_CreateFloatArray(result->kv_values + offset, (int)((size_t)count * stride))))
+        {
             cJSON_Delete(snapshot);
             cJSON_Delete(cache);
+
             return NULL;
         }
-        if (!append_json(snapshots, snapshot)) {
+
+        if (!append_json(snapshots, snapshot))
+        {
             cJSON_Delete(cache);
+
             return NULL;
         }
+
         first += count;
     }
+
     return cache;
 }
 
-static cJSON *inspection_json(Tokenizer *tokenizer, const GenerationRequest *request,
-                              const GenerationResult *result)
+static cJSON *inspection_json(Tokenizer *tokenizer, const GenerationRequest *request, const GenerationResult *result)
 {
     cJSON *report = cJSON_CreateObject();
-    cJSON *prompt = report == NULL ? NULL : cJSON_AddObjectToObject(report, "prompt");
     cJSON *response = report == NULL ? NULL : cJSON_AddObjectToObject(report, "response");
+    cJSON *debug = report == NULL ? NULL : cJSON_AddObjectToObject(report, "debug");
     cJSON *usage = report == NULL ? NULL : cJSON_AddObjectToObject(report, "usage");
     cJSON *sampling = report == NULL ? NULL : cJSON_AddObjectToObject(report, "sampling");
-    cJSON *prompt_tokens = prompt == NULL ? NULL : cJSON_AddArrayToObject(prompt, "tokens");
     cJSON *response_tokens = response == NULL ? NULL : cJSON_AddArrayToObject(response, "tokens");
     cJSON *message = response == NULL ? NULL : cJSON_AddObjectToObject(response, "message");
-    if (prompt_tokens == NULL || response_tokens == NULL || usage == NULL || sampling == NULL ||
-        message == NULL || !assistant_message(message, request, result) ||
-        !add_json(prompt, "text", json_text(request->prompt_text, request->prompt_length)) ||
+
+    if (response_tokens == NULL || usage == NULL || sampling == NULL || message == NULL || debug == NULL ||
+        !assistant_message(message, request, result) ||
         !add_json(response, "text", json_text(result->raw_content, result->raw_content_length)) ||
+        !add_json(debug, "raw_model_input", json_text(request->prompt_text, request->prompt_length)) ||
+        !add_json(debug, "raw_model_output", json_text(result->raw_text, result->raw_text_length)) ||
         cJSON_AddStringToObject(report, "model", MODEL_ID) == NULL ||
         cJSON_AddNumberToObject(report, "seed", sampler_seed(request->sampler)) == NULL ||
         cJSON_AddNumberToObject(report, "max_tokens", request->max_tokens) == NULL ||
@@ -421,29 +552,32 @@ static cJSON *inspection_json(Tokenizer *tokenizer, const GenerationRequest *req
         cJSON_AddNumberToObject(usage, "prompt_tokens", request->prompt_count) == NULL ||
         cJSON_AddNumberToObject(usage, "completion_tokens", result->count) == NULL ||
         cJSON_AddNumberToObject(usage, "reasoning_tokens", result->reasoning_tokens) == NULL ||
-        cJSON_AddNumberToObject(usage, "total_tokens", request->prompt_count + result->count) == NULL) {
+        cJSON_AddNumberToObject(usage, "total_tokens", request->prompt_count + result->count) == NULL)
+    {
         cJSON_Delete(report);
+
         return NULL;
     }
-    if (request->kv.enabled && !add_json(report, "cache", kv_json(request, result))) {
+
+    if (request->kv.enabled && !add_json(report, "cache", kv_json(request, result)))
+    {
         cJSON_Delete(report);
+
         return NULL;
     }
-    for (int index = 0; index < request->prompt_count; ++index) {
-        if (!append_json(prompt_tokens, position_json(tokenizer, request->prompt_ids[index], false,
-                         index, request->inspect_logits ? &result->prompt_logits[index] : NULL))) {
+
+    for (int index = 0; index < result->count; ++index)
+    {
+        if (!append_json(response_tokens,
+                         position_json(tokenizer, result->token_ids[index], true, request->prompt_count + index,
+                                       request->inspect_logits ? &result->output_logits[index] : NULL)))
+        {
             cJSON_Delete(report);
+
             return NULL;
         }
     }
-    for (int index = 0; index < result->count; ++index) {
-        if (!append_json(response_tokens, position_json(tokenizer, result->token_ids[index], true,
-                         request->prompt_count + index,
-                         request->inspect_logits ? &result->output_logits[index] : NULL))) {
-            cJSON_Delete(report);
-            return NULL;
-        }
-    }
+
     return report;
 }
 
@@ -453,6 +587,7 @@ static cJSON *text_head_json(const TextHeadRequest *request, const TextHeadResul
     cJSON *report = cJSON_CreateObject();
     cJSON *head = cJSON_AddObjectToObject(report, "head");
     cJSON *usage = cJSON_AddObjectToObject(report, "usage");
+
     if (head == NULL || usage == NULL ||
         cJSON_AddStringToObject(report, "object", embedding ? "list" : "score") == NULL ||
         cJSON_AddStringToObject(report, "model", MODEL_ID) == NULL ||
@@ -469,33 +604,45 @@ static cJSON *text_head_json(const TextHeadRequest *request, const TextHeadResul
         cJSON_AddNumberToObject(head, "token_id", request->token_ids[request->count - 1]) == NULL ||
         cJSON_AddNumberToObject(head, "source_l2_norm", result->source_l2_norm) == NULL ||
         cJSON_AddBoolToObject(head, "trained", false) == NULL ||
-        cJSON_AddStringToObject(head, "warning", embedding ?
-            "Base generation model; not trained for semantic retrieval." :
-            "Untrained demo head; score is not a quality judgment or probability.") == NULL) {
+        cJSON_AddStringToObject(head, "warning",
+                                embedding
+                                    ? "Base generation model; not trained for semantic retrieval."
+                                    : "Untrained demo head; score is not a quality judgment or probability.") == NULL)
+    {
         goto invalid;
     }
-    if (embedding) {
+
+    if (embedding)
+    {
         cJSON *data = cJSON_AddArrayToObject(report, "data");
         cJSON *item = cJSON_CreateObject();
-        if (!cJSON_AddItemToArray(data, item)) {
+
+        if (!cJSON_AddItemToArray(data, item))
+        {
             cJSON_Delete(item);
             goto invalid;
         }
+
         if (cJSON_AddStringToObject(item, "object", "embedding") == NULL ||
             cJSON_AddNumberToObject(item, "index", 0) == NULL ||
-            !add_json(item, "embedding", cJSON_CreateDoubleArray(result->embedding, MODEL_HIDDEN_SIZE))) {
+            !add_json(item, "embedding", cJSON_CreateDoubleArray(result->embedding, MODEL_HIDDEN_SIZE)))
+        {
             goto invalid;
         }
-    } else if (cJSON_AddNumberToObject(report, "score", result->score) == NULL ||
-               cJSON_AddStringToObject(head, "weight_initialization", "splitmix64_uniform_f32") == NULL ||
-               cJSON_AddNumberToObject(head, "initialization_seed", (double)TEXT_HEAD_DEMO_SEED) == NULL ||
-               cJSON_AddNumberToObject(head, "bias", 0) == NULL) {
+    }
+    else if (cJSON_AddNumberToObject(report, "score", result->score) == NULL ||
+             cJSON_AddStringToObject(head, "weight_initialization", "splitmix64_uniform_f32") == NULL ||
+             cJSON_AddNumberToObject(head, "initialization_seed", (double)TEXT_HEAD_DEMO_SEED) == NULL ||
+             cJSON_AddNumberToObject(head, "bias", 0) == NULL)
+    {
         goto invalid;
     }
+
     return report;
 
 invalid:
     cJSON_Delete(report);
+
     return NULL;
 }
 
@@ -507,12 +654,15 @@ static int inference_request(struct mg_connection *connection, Server *server, I
     /* Acquire before reading/formatting: no other worker may touch the tokenizer,
        sampler or resident decoder, and an overlap never waits for this request. */
     LONG previous = InterlockedCompareExchange(&server->state, SERVER_BUSY, SERVER_READY);
-    if (previous != SERVER_READY) {
+
+    if (previous != SERVER_READY)
+    {
         return send_error(connection, 503, "server_error",
                           previous == SERVER_BUSY ? "server_busy" : "server_unavailable",
                           previous == SERVER_BUSY ? "One inference is already active; no request queue."
                                                   : "Server failed or is stopping; restart required.");
     }
+
     int status = 400;
     GenerationRequest request = {0};
     GenerationResult result = {0};
@@ -524,140 +674,200 @@ static int inference_request(struct mg_connection *connection, Server *server, I
     const struct mg_request_info *information = mg_get_request_info(connection);
     GenerationControl control = {server, information, false};
     const char *content_type = mg_get_header(connection, "Content-Type");
+
     if (content_type == NULL || _strnicmp(content_type, "application/json", 16) != 0 ||
-        (content_type[16] != '\0' && content_type[16] != ';')) {
+        (content_type[16] != '\0' && content_type[16] != ';'))
+    {
         status = send_error(connection, 415, "invalid_request_error", "unsupported_media_type",
                             "Content-Type must be application/json.");
         goto cleanup;
     }
-    if (information->content_length > SERVER_BODY_BYTE_LIMIT) {
-        status = send_error(connection, 413, "invalid_request_error", "body_too_large",
-                            "Request body exceeds 1 MiB.");
+
+    if (information->content_length > SERVER_BODY_BYTE_LIMIT)
+    {
+        status = send_error(connection, 413, "invalid_request_error", "body_too_large", "Request body exceeds 1 MiB.");
         goto cleanup;
     }
-    if (information->content_length < 0 && mg_get_header(connection, "Transfer-Encoding") == NULL) {
+
+    if (information->content_length < 0 && mg_get_header(connection, "Transfer-Encoding") == NULL)
+    {
         status = send_error(connection, 411, "invalid_request_error", "length_required",
                             "Provide Content-Length or chunked transfer encoding.");
         goto cleanup;
     }
+
     const char *expect = mg_get_header(connection, "Expect");
-    if (expect != NULL) {
-        if (_stricmp(expect, "100-continue") != 0) {
+
+    if (expect != NULL)
+    {
+        if (_stricmp(expect, "100-continue") != 0)
+        {
             status = send_error(connection, 417, "invalid_request_error", "unsupported_expectation",
                                 "Only Expect: 100-continue is supported.");
             goto cleanup;
         }
+
         mg_printf(connection, "HTTP/1.1 100 Continue\r\n\r\n");
     }
+
     body = malloc(SERVER_BODY_BYTE_LIMIT + 2);
-    if (body == NULL) {
-        status = send_error(connection, 500, "server_error", "allocation_failed",
-                            "Cannot allocate request body.");
+
+    if (body == NULL)
+    {
+        status = send_error(connection, 500, "server_error", "allocation_failed", "Cannot allocate request body.");
         goto cleanup;
     }
+
     size_t length = 0;
     ULONGLONG started = GetTickCount64();
-    for (;;) {
-        if (GetTickCount64() - started >= SERVER_REQUEST_TIMEOUT_MS) {
-            status = send_error(connection, 408, "invalid_request_error", "request_timeout",
-                                "Request body read timed out.");
+
+    for (;;)
+    {
+        if (GetTickCount64() - started >= SERVER_REQUEST_TIMEOUT_MS)
+        {
+            status =
+                send_error(connection, 408, "invalid_request_error", "request_timeout", "Request body read timed out.");
             goto cleanup;
         }
+
         int received = mg_read(connection, body + length, SERVER_BODY_BYTE_LIMIT + 1 - length);
-        if (received < 0) {
-            bool timed_out = received == MG_READ_TIMEOUT ||
-                GetTickCount64() - started >= SERVER_REQUEST_TIMEOUT_MS;
+
+        if (received < 0)
+        {
+            bool timed_out = received == MG_READ_TIMEOUT || GetTickCount64() - started >= SERVER_REQUEST_TIMEOUT_MS;
             status = send_error(connection, timed_out ? 408 : 400, "invalid_request_error",
                                 timed_out ? "request_timeout" : "incomplete_body",
                                 timed_out ? "Request body read timed out."
                                           : "Request body ended or failed before completion.");
             goto cleanup;
         }
+
         engine_etw_http_read((size_t)received);
         length += (size_t)received;
-        if (length > SERVER_BODY_BYTE_LIMIT) {
-            status = send_error(connection, 413, "invalid_request_error", "body_too_large",
-                                "Request body exceeds 1 MiB.");
+
+        if (length > SERVER_BODY_BYTE_LIMIT)
+        {
+            status =
+                send_error(connection, 413, "invalid_request_error", "body_too_large", "Request body exceeds 1 MiB.");
             goto cleanup;
         }
-        if (received == 0 || (information->content_length >= 0 &&
-                             length == (size_t)information->content_length)) { break; }
+
+        if (received == 0 || (information->content_length >= 0 && length == (size_t)information->content_length))
+        {
+            break;
+        }
     }
-    if (information->content_length >= 0 && length != (size_t)information->content_length) {
+
+    if (information->content_length >= 0 && length != (size_t)information->content_length)
+    {
         status = send_error(connection, 400, "invalid_request_error", "incomplete_body",
                             "Request body ended before Content-Length.");
         goto cleanup;
     }
+
     body[length] = '\0';
-    if (output == DECISIONS) {
+
+    if (output == DECISIONS)
+    {
         DecisionResult decision_result = {0};
-        if (!decision_request_parse(server->tokenizer, server->context_size, body, length, &decision_request, error)) {
+
+        if (!decision_request_parse(server->tokenizer, server->context_size, body, length, &decision_request, error))
+        {
             status = send_error(connection, 400, "invalid_request_error", "invalid_request", error);
             goto cleanup;
         }
-        if (!decision_run(server->decoder, server->tokenizer, &decision_request,
-                           generation_cancelled, &control, &decision_result, error)) {
-            if (decision_result.cancelled) {
-                status = control.disconnected ? 499 :
-                    send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
-            } else {
+
+        if (!decision_run(server->decoder, server->tokenizer, &decision_request, generation_cancelled, &control,
+                          &decision_result, error))
+        {
+            if (decision_result.cancelled)
+            {
+                status = control.disconnected
+                             ? 499
+                             : send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
+            }
+            else
+            {
                 InterlockedCompareExchange(&server->state, SERVER_FAILED, SERVER_BUSY);
                 status = send_error(connection, 500, "server_error", "inference_failed", error);
             }
+
             goto cleanup;
         }
+
         response = decision_result_json(&decision_request, &decision_result);
         status = 200;
         goto cleanup;
     }
-    if (output == TEXT_EMBEDDING || output == TEXT_SCORE) {
+
+    if (output == TEXT_EMBEDDING || output == TEXT_SCORE)
+    {
         TextHead kind = output == TEXT_EMBEDDING ? TEXT_HEAD_EMBEDDING : TEXT_HEAD_SCORE;
         TextHeadResult text_result = {0};
-        if (!text_head_request_parse(server->tokenizer, server->context_size, body, length,
-                                     &text_request, error)) {
+
+        if (!text_head_request_parse(server->tokenizer, server->context_size, body, length, &text_request, error))
+        {
             status = send_error(connection, 400, "invalid_request_error", "invalid_request", error);
             goto cleanup;
         }
-        if (generation_cancelled(&control)) {
-            status = control.disconnected ? 499 :
-                send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
+
+        if (generation_cancelled(&control))
+        {
+            status = control.disconnected
+                         ? 499
+                         : send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
             goto cleanup;
         }
-        if (!text_head_run(server->decoder, server->tokenizer, &text_request, kind, &text_result, error)) {
+
+        if (!text_head_run(server->decoder, server->tokenizer, &text_request, kind, &text_result, error))
+        {
             InterlockedCompareExchange(&server->state, SERVER_FAILED, SERVER_BUSY);
             status = send_error(connection, 500, "server_error", "inference_failed", error);
             goto cleanup;
         }
-        if (generation_cancelled(&control)) {
-            status = control.disconnected ? 499 :
-                send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
+
+        if (generation_cancelled(&control))
+        {
+            status = control.disconnected
+                         ? 499
+                         : send_error(connection, 503, "server_error", "server_unavailable", "Server is stopping.");
             goto cleanup;
         }
+
         response = text_head_json(&text_request, &text_result, kind);
         status = 200;
         goto cleanup;
     }
-    bool parsed = output == CHAT_KV_CACHE ?
-        generation_request_parse_kv(server->tokenizer, server->context_size, body, length, &request, error) :
-        generation_request_parse(server->tokenizer, server->context_size, body, length, &request, error);
-    if (!parsed) {
+
+    bool parsed =
+        output == CHAT_KV_CACHE
+            ? generation_request_parse_kv(server->tokenizer, server->context_size, body, length, &request, error)
+            : generation_request_parse(server->tokenizer, server->context_size, body, length, &request, error);
+    if (!parsed)
+    {
         status = send_error(connection, 400, "invalid_request_error", "invalid_request", error);
         goto cleanup;
     }
+
     request.cancelled = generation_cancelled;
     request.cancellation_context = &control;
     request.inspect_logits = output == CHAT_LOGITS;
-    if (!generation_run_cached(server->decoder, server->tokenizer, &request, false, &result, error)) {
-        if (control.disconnected) {
+
+    if (!generation_run_cached(server->decoder, server->tokenizer, &request, false, &result, error))
+    {
+        if (control.disconnected)
+        {
             /* The client is gone; release the slot without failing the decoder
                or trying to deliver an HTTP response on its closed connection. */
             status = 499;
             goto cleanup;
         }
+
         InterlockedCompareExchange(&server->state, SERVER_FAILED, SERVER_BUSY);
         status = send_error(connection, 500, "server_error", "generation_failed", error);
         goto cleanup;
     }
+
     response = output == CHAT_COMPLETION ? completion_json(server, &request, &result)
                                          : inspection_json(server->tokenizer, &request, &result);
     status = 200;
@@ -687,50 +897,76 @@ static int route_request(struct mg_connection *connection)
     bool embedding = request->local_uri != NULL && strcmp(request->local_uri, "/v1/embeddings") == 0;
     bool score = request->local_uri != NULL && strcmp(request->local_uri, "/v1/score") == 0;
     bool decisions = request->local_uri != NULL && strcmp(request->local_uri, "/v1/decisions") == 0;
-    if (!health && !chat && !inspect && !kv && !embedding && !score && !decisions) {
+
+    if (!health && !chat && !inspect && !kv && !embedding && !score && !decisions)
+    {
         return send_error(connection, 404, "invalid_request_error", "not_found", "Unknown endpoint.");
     }
-    if (strcmp(request->request_method, health ? "GET" : "POST") != 0) {
+
+    if (strcmp(request->request_method, health ? "GET" : "POST") != 0)
+    {
         return send_error(connection, 405, "invalid_request_error", "method_not_allowed",
                           "Unsupported method for this endpoint.");
     }
-    if (health) {
+
+    if (health)
+    {
         LONG state = InterlockedCompareExchange(&server->state, SERVER_READY, SERVER_READY);
-        if (state == SERVER_FAILED || state == SERVER_STOPPING) {
+
+        if (state == SERVER_FAILED || state == SERVER_STOPPING)
+        {
             return send_error(connection, 503, "server_error", "server_unavailable",
                               "Server failed or is stopping; restart required.");
         }
+
         cJSON *report = cJSON_CreateObject();
+
         if (report != NULL && (cJSON_AddStringToObject(report, "status", "ok") == NULL ||
-            cJSON_AddStringToObject(report, "model", MODEL_ID) == NULL)) {
+                               cJSON_AddStringToObject(report, "model", MODEL_ID) == NULL))
+        {
             cJSON_Delete(report);
             report = NULL;
         }
+
         return send_json(connection, 200, report);
     }
-    return inference_request(connection, server, decisions ? DECISIONS : embedding ? TEXT_EMBEDDING : score ? TEXT_SCORE :
-                             kv ? CHAT_KV_CACHE : inspect ? CHAT_LOGITS : CHAT_COMPLETION);
+
+    return inference_request(connection, server,
+                             decisions   ? DECISIONS
+                             : embedding ? TEXT_EMBEDDING
+                             : score     ? TEXT_SCORE
+                             : kv        ? CHAT_KV_CACHE
+                             : inspect   ? CHAT_LOGITS
+                                         : CHAT_COMPLETION);
 }
 
 static int http_request(struct mg_connection *connection)
 {
     const struct mg_request_info *request = mg_get_request_info(connection);
-    bool owner = engine_etw_http_begin(request->request_method, request->local_uri,
-                                        request->content_length);
+    bool owner = engine_etw_http_begin(request->request_method, request->local_uri, request->content_length);
     LARGE_INTEGER started;
     QueryPerformanceCounter(&started);
     int status = route_request(connection);
-    if (owner) { engine_etw_http_end(status); }
+
+    if (owner)
+    {
+        engine_etw_http_end(status);
+    }
+
     request_log(connection, started);
+
     return status;
 }
 
 static BOOL WINAPI console_control(DWORD control)
 {
-    if (control == CTRL_C_EVENT || control == CTRL_BREAK_EVENT || control == CTRL_CLOSE_EVENT) {
+    if (control == CTRL_C_EVENT || control == CTRL_BREAK_EVENT || control == CTRL_CLOSE_EVENT)
+    {
         SetEvent(stop_event);
+
         return TRUE;
     }
+
     return FALSE;
 }
 
@@ -738,10 +974,12 @@ static int http_log(const struct mg_connection *connection, const char *message)
 {
     (void)connection;
     fprintf(stderr, "HTTP: %s\n", message);
+
     return 1;
 }
 
-typedef struct {
+typedef struct
+{
     const char *model_directory;
     unsigned int port;
     int context_size;
@@ -751,13 +989,22 @@ typedef struct {
 static bool argument_number(const char *text, unsigned int maximum, unsigned int *value)
 {
     *value = 0;
-    if (*text == '\0') { return false; }
-    for (; *text != '\0'; ++text) {
-        if (*text < '0' || *text > '9' || *value > (maximum - (*text - '0')) / 10u) {
+
+    if (*text == '\0')
+    {
+        return false;
+    }
+
+    for (; *text != '\0'; ++text)
+    {
+        if (*text < '0' || *text > '9' || *value > (maximum - (*text - '0')) / 10u)
+        {
             return false;
         }
+
         *value = *value * 10u + (unsigned int)(*text - '0');
     }
+
     return true;
 }
 
@@ -766,40 +1013,82 @@ static bool server_arguments(int argc, char **argv, ServerOptions *options)
     memset(options, 0, sizeof(*options));
     options->port = SERVER_DEFAULT_PORT;
     options->context_size = SERVER_DEFAULT_CONTEXT_SIZE;
-    if (argc < 3 || argc > 8) { return false; }
+
+    if (argc < 3 || argc > 8)
+    {
+        return false;
+    }
+
     unsigned int seen = 0;
-    for (int index = 1; index < argc;) {
-        if (strcmp(argv[index], "--bf16") == 0) {
-            if (options->bf16) { return false; }
+
+    for (int index = 1; index < argc;)
+    {
+        if (strcmp(argv[index], "--bf16") == 0)
+        {
+            if (options->bf16)
+            {
+                return false;
+            }
+
             options->bf16 = true;
             ++index;
             continue;
         }
-        if (index + 1 >= argc) { return false; }
-        int field = strcmp(argv[index], "--model-dir") == 0 ? 0 :
-            strcmp(argv[index], "--port") == 0 ? 1 :
-            strcmp(argv[index], "--context-size") == 0 ? 2 : 3;
-        if (field == 3 || (seen & (1u << field)) != 0) { return false; }
+
+        if (index + 1 >= argc)
+        {
+            return false;
+        }
+
+        int field = strcmp(argv[index], "--model-dir") == 0      ? 0
+                    : strcmp(argv[index], "--port") == 0         ? 1
+                    : strcmp(argv[index], "--context-size") == 0 ? 2
+                                                                 : 3;
+        if (field == 3 || (seen & (1u << field)) != 0)
+        {
+            return false;
+        }
+
         seen |= 1u << field;
         const char *value = argv[index + 1];
         unsigned int number;
-        if (field == 0) {
-            if (*value == '\0') { return false; }
+
+        if (field == 0)
+        {
+            if (*value == '\0')
+            {
+                return false;
+            }
+
             options->model_directory = value;
-        } else if (field == 1) {
-            if (!argument_number(value, SERVER_MAX_PORT, &options->port)) { return false; }
-        } else {
-            if (!argument_number(value, MODEL_POSITION_LIMIT, &number) || number == 0) { return false; }
+        }
+        else if (field == 1)
+        {
+            if (!argument_number(value, SERVER_MAX_PORT, &options->port))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            if (!argument_number(value, MODEL_POSITION_LIMIT, &number) || number == 0)
+            {
+                return false;
+            }
+
             options->context_size = (int)number;
         }
+
         index += 2;
     }
+
     return options->model_directory != NULL;
 }
 
 static int invalid_arguments(void)
 {
-    fprintf(stderr, "Invalid server arguments: token-trail --model-dir DIRECTORY [--port 0..65535] "
+    fprintf(stderr,
+            "Invalid server arguments: token-trail --model-dir DIRECTORY [--port 0..65535] "
             "[--context-size 1..%d] [--bf16] (default %d tokens, FP32).\n",
             MODEL_POSITION_LIMIT, SERVER_DEFAULT_CONTEXT_SIZE);
     return EXIT_FAILURE;
@@ -810,11 +1099,15 @@ static int invalid_arguments(void)
 static int server_main(int argc, char **argv)
 {
     ServerOptions arguments;
-    if (!server_arguments(argc, argv, &arguments)) { return invalid_arguments(); }
+
+    if (!server_arguments(argc, argv, &arguments))
+    {
+        return invalid_arguments();
+    }
+
     startup_banner();
     printf("Context size: %d tokens (prompt + output).\n\n", arguments.context_size);
-    printf("Execution precision: %s.\n\n",
-           arguments.bf16 ? "BF16 storage, FP32 accumulation/softmax/logits" : "FP32");
+    printf("Execution precision: %s.\n\n", arguments.bf16 ? "BF16 storage, FP32 accumulation/softmax/logits" : "FP32");
     engine_etw_set_precision(arguments.bf16);
     char error[MODEL_ERROR_CAPACITY] = "Cannot initialize server shutdown handling.";
     Tokenizer *tokenizer = NULL;
@@ -828,26 +1121,54 @@ static int server_main(int argc, char **argv)
     bool success = false;
     bool library_initialized = false;
     stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (stop_event == NULL || !SetConsoleCtrlHandler(console_control, TRUE)) { goto cleanup; }
+
+    if (stop_event == NULL || !SetConsoleCtrlHandler(console_control, TRUE))
+    {
+        goto cleanup;
+    }
+
     /* A listening socket must never advertise readiness for a metadata-only
        model: all resident weights, caches and GPU workspaces are opened first. */
     if (!tokenizer_open(arguments.model_directory, &tokenizer, error) ||
-        !model_open(arguments.model_directory, &model, error)) { goto cleanup; }
+        !model_open(arguments.model_directory, &model, error))
+    {
+        goto cleanup;
+    }
+
     profiling_begin("model.load");
     bool loaded = gpu_decoder_open(model, arguments.context_size, arguments.bf16, &decoder, error);
-    if (!loaded) { profiling_mark("model.load.failed"); }
+
+    if (!loaded)
+    {
+        profiling_mark("model.load.failed");
+    }
+
     profiling_end();
-    if (!loaded) { goto cleanup; }
-    if (WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+
+    if (!loaded)
+    {
+        goto cleanup;
+    }
+
+    if (WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0)
+    {
         success = true;
         goto cleanup;
     }
+
     snprintf(address, sizeof(address), "127.0.0.1:%u", arguments.port);
     const char *options[] = {
-        "listening_ports", address, "num_threads", OPTION_STRING(SERVER_WORKER_COUNT),
-        "request_timeout_ms", OPTION_STRING(SERVER_REQUEST_TIMEOUT_MS),
-        "max_request_size", OPTION_STRING(SERVER_HEADER_BYTE_LIMIT),
-        "enable_keep_alive", "no", NULL,
+        "listening_ports",
+        address,
+        "num_threads",
+        OPTION_STRING(SERVER_WORKER_COUNT),
+        "request_timeout_ms",
+        OPTION_STRING(SERVER_REQUEST_TIMEOUT_MS),
+        "max_request_size",
+        OPTION_STRING(SERVER_HEADER_BYTE_LIMIT),
+        "enable_keep_alive",
+        "no",
+        NULL,
     };
     callbacks.log_message = http_log;
     callbacks.begin_request = http_request;
@@ -859,10 +1180,13 @@ static int server_main(int argc, char **argv)
     mg_init_library(0);
     library_initialized = true;
     http = mg_start(&callbacks, &server, options);
-    if (http == NULL || mg_get_server_ports(http, 1, &listening) != 1) {
+
+    if (http == NULL || mg_get_server_ports(http, 1, &listening) != 1)
+    {
         snprintf(error, sizeof(error), "Cannot start HTTP listener at %s.", address);
         goto cleanup;
     }
+
     printf("Model loaded successfully. Ready to accept requests.\n"
            "Listening on http://127.0.0.1:%d\n\n"
            "Available endpoints:\n"
@@ -877,37 +1201,81 @@ static int server_main(int argc, char **argv)
     fflush(stdout);
     WaitForSingleObject(stop_event, INFINITE);
     success = InterlockedExchange(&server.state, SERVER_STOPPING) != SERVER_FAILED;
-    if (!success) { snprintf(error, sizeof(error), "Server stopped after a generation failure."); }
+
+    if (!success)
+    {
+        snprintf(error, sizeof(error), "Server stopped after a generation failure.");
+    }
 
 cleanup:
-    if (http != NULL) { mg_stop(http); }
-    if (library_initialized) { mg_exit_library(); }
+    if (http != NULL)
+    {
+        mg_stop(http);
+    }
+
+    if (library_initialized)
+    {
+        mg_exit_library();
+    }
+
     char cleanup_error[MODEL_ERROR_CAPACITY];
-    if (!gpu_decoder_close(decoder, success ? error : cleanup_error)) { success = false; }
+
+    if (!gpu_decoder_close(decoder, success ? error : cleanup_error))
+    {
+        success = false;
+    }
+
     model_close(model);
     tokenizer_close(tokenizer);
-    if (stop_event != NULL) {
+
+    if (stop_event != NULL)
+    {
         SetConsoleCtrlHandler(console_control, FALSE);
         CloseHandle(stop_event);
         stop_event = NULL;
     }
-    if (!success) { fprintf(stderr, "%s\n", error); }
+
+    if (!success)
+    {
+        fprintf(stderr, "%s\n", error);
+    }
+
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int wmain(int argc, wchar_t **wide)
 {
-    if (argc < 3 || argc > 8) { return invalid_arguments(); }
+    if (argc < 3 || argc > 8)
+    {
+        return invalid_arguments();
+    }
+
     char *argv[8] = {0};
     bool valid = true;
-    for (int index = 0; index < argc; ++index) {
+
+    for (int index = 0; index < argc; ++index)
+    {
         argv[index] = utf8_argument(wide[index]);
-        if (argv[index] == NULL) { valid = false; }
+
+        if (argv[index] == NULL)
+        {
+            valid = false;
+        }
     }
+
     engine_etw_initialize();
     int status = valid ? server_main(argc, argv) : EXIT_FAILURE;
     engine_etw_shutdown();
-    if (!valid) { fprintf(stderr, "Cannot convert server arguments to UTF-8.\n"); }
-    for (int index = 0; index < argc; ++index) { free(argv[index]); }
+
+    if (!valid)
+    {
+        fprintf(stderr, "Cannot convert server arguments to UTF-8.\n");
+    }
+
+    for (int index = 0; index < argc; ++index)
+    {
+        free(argv[index]);
+    }
+
     return status;
 }

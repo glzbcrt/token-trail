@@ -29,6 +29,9 @@
             <TextBlock Text="Stop" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
+        <Button x:Name="ClearEventsButton" Content="Clear events" Click="ClearEvents"
+                AutomationProperties.Name="Clear events"
+                ToolTip="Release completed requests, loads, and their event details from memory. In-progress work and saved ETL files are preserved."/>
         <Button x:Name="CaptureOptionsButton" Click="OpenCaptureOptions" AutomationProperties.Name="Capture options"
                 ToolTip="Configure recording and sensitive capture categories before starting live capture.">
           <Button.ContextMenu>
@@ -47,8 +50,8 @@
                         StaysOpenOnClick="True" IsChecked="True"
                         ToolTip="Capture prompts, head inputs, decision evidence, question definitions and rendered question prompts. Each text material and each question's combined KV text mapping is capped at 262,144 bytes. Sensitive content."/>
               <MenuItem x:Name="CaptureFileIo" Header="Windows File I/O (sensitive)" IsCheckable="True"
-                        StaysOpenOnClick="True" IsChecked="True"
-                        ToolTip="System-wide file tracing is on by default. Select a LOAD row to see model-file opens and reads alongside tensor events. Paths can contain sensitive information."/>
+                        StaysOpenOnClick="True" IsChecked="False"
+                        ToolTip="System-wide file tracing is off by default. Enable before starting capture, then select a LOAD row to see model-file opens and reads alongside tensor events. Paths can contain sensitive information."/>
               <Separator/>
               <MenuItem x:Name="CaptureBufferMenu" Header="Capture buffering"
                         ToolTip="Larger buffers absorb bursts but use more memory. Saving an ETL uses a second ETW buffer pool. The event queue consumes additional memory. Retention limits are unchanged.">
@@ -178,7 +181,7 @@
             <TabItem Header="General">
               <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
                       BorderThickness="1" CornerRadius="7">
-                <RichTextBox x:Name="GeneralDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                <RichTextBox x:Name="GeneralDetails" IsReadOnly="True" IsUndoEnabled="False" Background="Transparent" BorderThickness="0"
                              SelectionBrush="{DynamicResource SelectionBrush}"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              AutomationProperties.Name="Selected event general properties">
@@ -189,7 +192,7 @@
             <TabItem Header="Event">
               <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
                       BorderThickness="1" CornerRadius="7">
-                <RichTextBox x:Name="EventDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                <RichTextBox x:Name="EventDetails" IsReadOnly="True" IsUndoEnabled="False" Background="Transparent" BorderThickness="0"
                              SelectionBrush="{DynamicResource SelectionBrush}"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              AutomationProperties.Name="Selected event-specific details">
@@ -208,7 +211,7 @@
                         ToolTip="Copy the displayed prompt or input. Embedded NUL is escaped as \0." Margin="12,0,0,0"/>
                 <TextBlock x:Name="PromptStatus" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
               </DockPanel>
-              <TextBox x:Name="PromptText" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap"
+              <TextBox x:Name="PromptText" FontFamily="Consolas" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap"
                        VerticalScrollBarVisibility="Auto" AcceptsReturn="True" SpellCheck.IsEnabled="False"
                        AutomationProperties.Name="Rendered model prompt"/>
             </DockPanel>
@@ -259,7 +262,7 @@
             </Grid.RowDefinitions>
           <Border Background="{DynamicResource InsetBrush}" BorderBrush="{DynamicResource StrokeBrush}"
                   BorderThickness="1" CornerRadius="7">
-            <RichTextBox x:Name="SelectionDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+            <RichTextBox x:Name="SelectionDetails" IsReadOnly="True" IsUndoEnabled="False" Background="Transparent" BorderThickness="0"
                          SelectionBrush="{DynamicResource SelectionBrush}"
                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                          AutomationProperties.Name="Selected token details">
@@ -287,11 +290,19 @@
               </Style>
             </DataGrid.RowStyle>
             <DataGrid.Columns>
+              <DataGridTextColumn Header="Rank" Binding="{Binding Rank}" Width="50"/>
+              <DataGridCheckBoxColumn Header="Selected" Binding="{Binding Selected}" Width="70"/>
               <DataGridTextColumn Header="Token ID" Binding="{Binding TokenId}" Width="80"/>
               <DataGridTextColumn Header="Text (UTF-8 preview)" Binding="{Binding Text}" Width="160" MinWidth="120"/>
-              <DataGridCheckBoxColumn Header="Selected" Binding="{Binding Selected}" Width="70"/>
-              <DataGridTextColumn Header="Rank" Binding="{Binding Rank}" Width="50"/>
-              <DataGridTextColumn Header="Raw logit" Binding="{Binding Logit, Converter={StaticResource DecimalDisplay}}" Width="110"/>
+              <DataGridTextColumn Header="Logit before temperature" Binding="{Binding Logit, Converter={StaticResource DecimalDisplay}}" Width="190"/>
+              <DataGridTextColumn Header="Logit after temperature" Binding="{Binding TemperatureLogit, Converter={StaticResource DecimalDisplay}, TargetNullValue='unavailable / not applied'}" Width="190">
+                <DataGridTextColumn.HeaderTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding}"
+                               ToolTip="Raw logit divided by the captured temperature, before softmax and top-k/top-p filtering. Unavailable when settings are missing, T is zero (greedy), or selection bypasses the sampler. For numerical stability, the sampler subtracts the maximum logit first; this gives the same softmax probabilities."/>
+                  </DataTemplate>
+                </DataGridTextColumn.HeaderTemplate>
+              </DataGridTextColumn>
               <DataGridTextColumn Header="Raw probability" Binding="{Binding RawProbability, Converter={StaticResource DecimalDisplay}}" Width="130"/>
               <DataGridTextColumn Header="Sampling probability" Binding="{Binding SamplingProbability, Converter={StaticResource DecimalDisplay}, TargetNullValue='not captured / not applied'}" Width="160"/>
               <DataGridTextColumn Header="CDF" Binding="{Binding Cdf, Converter={StaticResource DecimalDisplay}, TargetNullValue='unavailable'}" Width="100"/>
@@ -314,10 +325,10 @@
               <DockPanel>
                 <StackPanel DockPanel.Dock="Top" x:Name="HeadScalarPanel" Margin="10">
                   <TextBlock Text="SCALAR SCORE / UNTRAINED DEMO" Foreground="{DynamicResource WarningBrush}"/>
-                  <TextBox x:Name="HeadScalarText" IsReadOnly="True" FontFamily="Consolas" FontSize="24"
+                  <TextBox x:Name="HeadScalarText" IsReadOnly="True" IsUndoEnabled="False" FontFamily="Consolas" FontSize="24"
                            BorderThickness="0" Background="Transparent" AutomationProperties.Name="Scalar head value"/>
                 </StackPanel>
-                <RichTextBox x:Name="HeadDetails" IsReadOnly="True" Background="Transparent" BorderThickness="0"
+                <RichTextBox x:Name="HeadDetails" IsReadOnly="True" IsUndoEnabled="False" Background="Transparent" BorderThickness="0"
                              SelectionBrush="{DynamicResource SelectionBrush}"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              AutomationProperties.Name="Text head configuration and output details">
@@ -357,7 +368,7 @@
                 <DataGridTextColumn Header="Constrained probability" Binding="{Binding Probability, StringFormat=G17}" Width="180"/>
               </DataGrid.Columns>
             </DataGrid>
-            <TextBox x:Name="DecisionDetails" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+            <TextBox x:Name="DecisionDetails" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap" AcceptsReturn="True"
                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      AutomationProperties.Name="Decision question details"/>
           </DockPanel>

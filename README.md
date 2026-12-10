@@ -281,7 +281,8 @@ Both properties are also editable in `src\inference\inference.vcxproj`.
 ### GitHub Actions builds and releases
 
 The **Build and release** workflow builds Windows x64 Release binaries on pushes
-to `main`, pull requests, version tags, and manual runs. It uses Visual Studio
+to `main` and pull requests only when files under `src/` change. Version tags
+and manual runs still build regardless of changed paths. It uses Visual Studio
 2026, CUDA 13.5, and .NET 10. CPU-only tests and non-interactive Model Monitor
 tests run before packaging. The desktop-focus-dependent WPF navigation test
 and model/GPU inference tests remain local checks, not release-runner checks.

@@ -91,6 +91,85 @@ All these paths share the resident model and prefix/KV cache, and emit ETW
 events and NVTX annotations for inspection in Model Monitor and NVIDIA
 Nsight Systems. `GET /health` is a server-health endpoint, not a task head.
 
+## Screenshots
+
+### Model Monitor overview
+
+Model Monitor connects request-level behavior to individual inference steps.
+The top table shows HTTP requests and server lifecycle activity, including
+status, elapsed time, input/output token counts, and time to first token
+(TTFT). Selecting a request fills the inspector with its ETW timeline and
+captured prompt, while the output panel exposes token-selection details.
+The toolbar opens saved ETL traces or starts live capture; **Clear events**
+releases completed history without interrupting in-progress work. Footer
+counters distinguish retained data, capture losses, and UI queue drops.
+
+![Model Monitor showing requests, ETW events, and token selection](screenshots/token-trail01.jpg)
+
+### Capture options
+
+Capture options control which diagnostic categories are collected before
+live capture starts. You can save the session to an ETL file, enable detailed
+token/head/KV-cache diagnostics, and capture token bytes or rendered model
+inputs. Text capture is sensitive: it can expose prompts and generated content.
+System-wide **Windows File I/O** is optional and disabled by default.
+Buffering presets trade additional memory for more capacity to absorb event
+bursts; larger buffers do not guarantee loss-free capture.
+
+![Capture options for ETL recording, diagnostics, token bytes, rendered prompts, and Windows File I/O](screenshots/token-trail02.jpg)
+
+### Event filtering
+
+The request inspector groups event types by area: HTTP, model loading,
+generation, KV cache, thinking, text heads, decisions, and Windows File I/O.
+Expand a group to show or hide individual event types, or use **Select all**
+and **Clear selection** to change the displayed timeline quickly. The counter
+shows visible events versus the selected row's total. Filtering only changes
+the view: it does not disable capture, discard retained events, or alter the
+prompt and token data available for inspection.
+
+![Grouped event filters in the request inspector](screenshots/token-trail03.jpg)
+
+### Token selection
+
+Select a generated token to inspect its captured raw top-20 vocabulary
+candidates, selected-token marker, text, and logits before and after applying
+temperature. Additional columns expose raw and filtered sampling probabilities,
+CDF values, and probability intervals. The details pane identifies thinking
+tokens and reports sampler behavior; the prominent **Random draw (u)** value
+shows the actual uniform draw when sampling uses one. Together with the seed
+and sampler settings, these diagnostics help explain how a token was chosen.
+The raw top-20 list is not the complete filtered sampling distribution.
+
+![Token candidates with logits before and after temperature, thinking details, and the random draw](screenshots/token-trail04.jpg)
+
+### Decisions
+
+The question selector switches between predicate, choice, and rubric-score
+questions within a decision request. The details pane shows only the submitted
+**question object** and the **rendered prompt sent to the model**, making the
+evidence, instructions, and internal answer labels inspectable. The table
+below compares each option's label token, token ID, logit, full-vocabulary
+probability, and probability normalized over the allowed options, with the
+selected answer marked. This path scores allowed next-token labels without
+random sampling or generating an explanation; its probabilities are experimental,
+not calibrated confidence estimates.
+
+![Decision question object, rendered prompt, and constrained option probabilities](screenshots/token-trail05.jpg)
+
+### Embedding output
+
+The embedding view pairs head configuration and capture status with a
+dimension-by-dimension table of the output vector. It identifies the source
+hidden state, pooling and normalization choices, model execution type, and
+whether all output values were captured. Token Trail uses the final input
+token's contextual hidden state and L2-normalizes it into a 1,024-value vector,
+without vocabulary projection or token sampling. This is an experimental
+representation for inspecting the transformer, not a separately trained
+semantic-retrieval embedding model.
+
+![Embedding head configuration and captured output vector values](screenshots/token-trail06.jpg)
+
 ## Build and run
 
 Prerequisites:

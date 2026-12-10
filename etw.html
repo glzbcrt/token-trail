@@ -1397,7 +1397,7 @@ same unsigned 64-bit update/finalizer constants used by the sampler,
 <code>u = (mixed &gt;&gt; 11) / 2^53</code>, then
 <code>w[i] = FP32((2*u - 1)/sqrt(1024))</code>. The score is a double-precision
 accumulation of <code>w[i] * h[i]</code>, with zero bias and no normalization or sigmoid.
-The <a href="README.md#experimental-embedding-and-scalar-heads">endpoint explanation</a>
+The <a href="docs/README.md#experimental-embedding-and-scalar-heads">endpoint explanation</a>
 includes examples and the relationship <code>h = embedding * SourceL2Norm</code>.</p>
 </div>
 
@@ -1671,7 +1671,7 @@ success/failure. Raw input text is never included in these NVTX marks.</p>
 single-token labels. It does <strong>not</strong> load a trained decision head and does not
 emit generation, decode, sampling, top-20 candidate or generated-token events.
 It returns uncalibrated predicate probabilities, argmax choices and rubric
-expectations; see the <a href="README.md#experimental-decisions-style-scoring">request/response semantics</a>.</p>
+expectations; see the <a href="docs/README.md#experimental-decisions-style-scoring">request/response semantics</a>.</p>
 <p><code>DecisionStart/Stop</code> share one root decision activity. Each question gets a
 different activity shared by its start, prefill stop, candidates, completion,
 text and KV events. <strong>Both root and question activities relate directly to the
@@ -1975,7 +1975,7 @@ in the event-name or task-name column.</p>
 <strong>sensitive rendered prompts, raw head inputs, decision evidence/question
 definitions/rendered question prompts and token bytes</strong>. Use <code>0xF</code> to omit
 these raw-text categories (not numerical head outputs or scalar summaries), or the
-<a href="README.md#model-monitor">Model Monitor</a> for interactive capture and replay.
+<a href="docs/README.md#model-monitor">Model Monitor</a> for interactive capture and replay.
 These masks select Token Trail, not every ETW
 provider on the computer. These events do not include CUDA kernel timelines or
 the application's separate NVTX annotations.</p>

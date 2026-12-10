@@ -42,7 +42,9 @@ try {
     foreach ($file in @('README.md', 'THIRD_PARTY_NOTICES.md', 'etw.html', 'nvtx.html')) {
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $stage.FullName
     }
-    Copy-Item -LiteralPath (Join-Path $root 'assets') -Destination $stage.FullName -Recurse
+    foreach ($directory in @('assets', 'docs', 'screenshots')) {
+        Copy-Item -LiteralPath (Join-Path $root $directory) -Destination $stage.FullName -Recurse
+    }
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
     $vendorLicenses = @{
         'cjson-LICENSE.txt' = 'src\vendor\cjson\LICENSE'
@@ -78,7 +80,8 @@ try {
     Compress-Archive -LiteralPath $stage.FullName -DestinationPath $archive -CompressionLevel Optimal -Force
     $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        foreach ($file in @('token-trail.exe', 'TokenTrail.ModelMonitor.exe', 'vcruntime140.dll')) {
+        foreach ($file in @('token-trail.exe', 'TokenTrail.ModelMonitor.exe', 'vcruntime140.dll',
+                'README.md', 'docs/README.md', 'screenshots/token-trail01.jpg')) {
             if (!$zip.GetEntry("$name/$file")) { throw "Release ZIP is missing $file." }
         }
         $executables = @($zip.Entries | Where-Object FullName -Like '*.exe')

@@ -4,6 +4,11 @@
 
 Token Trail is a learning tool for understanding how language models work. Its inference server is implemented in C with CUDA, using NVTX and ETW to make inference observable. The accompanying Model Monitor lets you watch requests and explore the inference process in real time.
 
+When I first started working with AI, it felt like magic: I would ask a question,
+wait a little, and get an answer. My curiosity about what happened in between
+led me to create Token Trail, a tool for exploring exactly how language model
+inference works.
+
 ## Architecture
 
 ![Token Trail components, task endpoints, GPU execution, and ETW / NVTX telemetry flow](assets/architecture.svg)

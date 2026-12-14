@@ -134,17 +134,20 @@ SHA-256 manifest and rejects missing, modified, or wrong-revision assets.
 The desktop-focus-dependent WPF navigation test
 and model/GPU inference tests remain local checks, not release-runner checks.
 
-Every successful run uploads the unpacked package as the `token-trail-win-x64`
-workflow artifact, so downloading it produces one ZIP with no nested archive.
+Every successful run uploads two unpacked packages as the
+`token-trail-win-x64-with-model` and `token-trail-win-x64-without-model` workflow
+artifacts, so downloading either produces one ZIP with no nested archive.
 Pushing a version tag, for example `v0.1.0`, also creates a GitHub Release
-and attaches `token-trail-v0.1.0-win-x64.zip`. Tags containing a hyphen, such as
-`v0.1.0-rc.1`, create prereleases. Re-running a tag build replaces its ZIP asset.
+and attaches `token-trail-v0.1.0-win-x64-with-model.zip` and
+`token-trail-v0.1.0-win-x64-without-model.zip`. Tags containing a hyphen, such as
+`v0.1.0-rc.1`, create prereleases. Re-running a tag build replaces both ZIP assets.
 
-The ZIP contains `token-trail.exe`, **one self-contained
+Both ZIPs contain `token-trail.exe`, **one self-contained
 `TokenTrail.ModelMonitor.exe`** (no separate .NET installation required),
 app-local x64 MSVC runtime DLLs for the native server, documentation, both
-telemetry atlases, redistribution notices, and the complete original
-**Qwen3-0.6B model** under `models\Qwen3-0.6B`. The model directory includes
+telemetry atlases, and redistribution notices. Only the **with-model ZIP** adds
+the complete original **Qwen3-0.6B model** under `models\Qwen3-0.6B`.
+The model directory includes
 weights, configuration, tokenizer assets, its upstream Apache 2.0 `LICENSE`,
 model card (`README.md`), and the verified asset manifest. Model files remain
 unmodified and separately licensed; Token Trail's code remains MIT-licensed.
@@ -152,11 +155,18 @@ Extract the entire ZIP into one
 directory before running either application. The inference server statically
 links the CUDA runtime, but still requires a compatible NVIDIA driver and GPU;
 the release targets compute capability 8.6 with PTX for newer devices.
-No separate model download is needed for packaged builds. From the extracted
+No separate model download is needed for the with-model ZIP. The without-model
+ZIP contains no model directory; prepare assets separately and pass their path
+using `--model-dir`. From the extracted
 directory, start the monitor and server as described in the
 [Running instructions](../README.md#running), passing
 `--model-dir .\models\Qwen3-0.6B` to the server. Source checkouts still require
 the [asset preparation step](#model-assets). Model weights remain excluded from Git.
+
+For local packaging, `tools\package_release.ps1` produces the without-model
+variant by default. Add `-IncludeModel` to produce the with-model variant;
+`-ModelDirectory` selects the prepared assets to verify and bundle. The
+without-model variant does not read or require model assets.
 
 ## Jupyter notebook examples
 
@@ -429,6 +439,14 @@ license and SHA-256 asset manifest. Assets are ignored by Git because the
 original BF16 weights alone occupy approximately 1.5 GB.
 
 The fixed model revision is `c1899de289a04d12100db370d81485cdf75e47ca`.
+The with-model ZIP already contains these assets. For the without-model ZIP,
+download the original files from the
+[pinned model revision](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca):
+`model.safetensors`, `config.json`, `generation_config.json`, `tokenizer.json`,
+`tokenizer_config.json`, `vocab.json`, `merges.txt`, `LICENSE`, and `README.md`.
+Keep them together in `models\Qwen3-0.6B` under the extracted application
+directory, or pass their directory with `--model-dir`.
+
 To prepare the same assets in a fresh checkout, use Python 3.10+:
 
 ```powershell

@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Security;
 using System.Threading.Channels;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
@@ -20,6 +22,7 @@ public sealed class TraceInput : IDisposable
     public ChannelReader<TraceRecord> Records => records.Reader;
     public Task Completion { get; private set; } = Task.CompletedTask;
     public string State { get; private set; } = "Starting...";
+    public bool LiveCapturePermissionDenied { get; private set; }
     public long DroppedEvents => Interlocked.Read(ref dropped);
     public long LostEvents => Interlocked.Read(ref lost);
     public int BufferSizeMB { get; }
@@ -90,7 +93,7 @@ public sealed class TraceInput : IDisposable
         }
         catch (Exception exception)
         {
-            State = $"Capture failed: {exception.Message} Live capture requires Windows ETW permissions; ETL files can be opened without elevation.";
+            ReportFailure(exception, path is not null);
         }
         finally
         {
@@ -105,6 +108,21 @@ public sealed class TraceInput : IDisposable
             }
             records.Writer.TryComplete();
         }
+    }
+
+    internal void ReportFailure(Exception exception, bool fromFile)
+    {
+        for (Exception? cause = exception; !fromFile && cause is not null; cause = cause.InnerException)
+        {
+            if (cause is UnauthorizedAccessException or SecurityException or
+                Win32Exception { NativeErrorCode: 5 or 1314 } ||
+                cause.HResult is unchecked((int)0x80070005) or unchecked((int)0x80070522))
+            {
+                LiveCapturePermissionDenied = true;
+                break;
+            }
+        }
+        State = $"Capture failed: {exception.Message} Live capture requires Windows ETW permissions; ETL files can be opened without elevation.";
     }
 
     private void CompleteSource(bool fromFile)

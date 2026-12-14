@@ -47,27 +47,49 @@ class PackageReleaseTests(unittest.TestCase):
     def write_manifest(self):
         (self.model / "asset-manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
 
-    def package(self):
+    def package(self, include_model=True):
         return subprocess.run([
             shutil.which("pwsh") or "powershell", "-NoProfile", "-File", str(ROOT / "tools" / "package_release.ps1"),
             "-Version", "test", "-VisualStudioPath", str(self.directory / "vs"),
             "-CudaPath", str(self.directory / "cuda"), "-NativeDirectory", str(self.directory / "native"),
             "-MonitorDirectory", str(self.directory / "monitor"), "-ModelDirectory", str(self.model),
             "-OutputDirectory", str(self.directory / "output"),
+            *(["-IncludeModel"] if include_model else []),
         ], cwd=ROOT, capture_output=True, text=True, timeout=90)
 
     def test_zip_contains_all_model_assets_original_notices_and_manifest(self):
         (self.model / "unrelated-secret.txt").write_text("Must not be packaged.", encoding="utf-8")
         result = self.package()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        archive = self.directory / "output" / "token-trail-test-win-x64.zip"
+        archive = self.directory / "output" / "token-trail-test-win-x64-with-model.zip"
         with zipfile.ZipFile(archive) as package:
-            prefix = "token-trail-test-win-x64/models/Qwen3-0.6B/"
+            prefix = "token-trail-test-win-x64-with-model/models/Qwen3-0.6B/"
             expected = {*self.manifest["files"], "asset-manifest.json"}
             self.assertEqual({name.removeprefix(prefix) for name in package.namelist()
                               if name.startswith(prefix) and not name.endswith("/")}, expected)
             for name in expected:
                 self.assertEqual(package.read(prefix + name), (self.model / name).read_bytes())
+
+    def test_without_model_package_needs_no_assets_and_has_no_models_directory(self):
+        self.model = self.directory / "nonexistent-model"
+        result = self.package(include_model=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        archive = self.directory / "output" / "token-trail-test-win-x64-without-model.zip"
+        with zipfile.ZipFile(archive) as package:
+            prefix = "token-trail-test-win-x64-without-model/"
+            self.assertFalse(any(name.startswith(prefix + "models/") for name in package.namelist()))
+            for name in ("token-trail.exe", "TokenTrail.ModelMonitor.exe", "vcruntime140.dll", "LICENSE"):
+                self.assertIn(prefix + name, package.namelist())
+
+    def test_both_variants_coexist_without_accidentally_bundling_existing_assets(self):
+        for include_model in (True, False):
+            result = self.package(include_model=include_model)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        archives = sorted((self.directory / "output").glob("*.zip"))
+        self.assertEqual(len(archives), 2)
+        with zipfile.ZipFile(archives[1]) as package:
+            self.assertTrue(archives[1].name.endswith("-without-model.zip"))
+            self.assertFalse(any("/models/" in name for name in package.namelist()))
 
     def test_missing_model_license_prevents_packaging(self):
         (self.model / "LICENSE").unlink()

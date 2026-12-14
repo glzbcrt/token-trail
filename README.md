@@ -184,9 +184,10 @@ semantic-retrieval embedding model.
   driver. Standard builds require **CUDA compute capability 8.6 or newer** and a
   **CUDA 13.x-compatible driver**. Inference runs on the GPU; there is no CPU fallback.
 - The **Qwen/Qwen3-0.6B model**, including its weights, configuration, and tokenizer
-  files. These are **included in the application ZIP** under `models\Qwen3-0.6B`,
-  together with the original Apache 2.0 license and model card. Source checkouts
-  still need the [model preparation step](docs/README.md#model-assets).
+  files. The **with-model ZIP** includes them under `models\Qwen3-0.6B`, together
+  with the original Apache 2.0 license and model card. The smaller
+  **without-model ZIP** and source checkouts need separately prepared assets:
+  follow the [model preparation step](docs/README.md#model-assets).
 
 The server checks CUDA device 0, compatibility with its compiled kernels, and
 currently available GPU memory before loading model assets or opening its HTTP
@@ -205,12 +206,15 @@ check uses the actual precision, context size, and currently free memory.
 Run **both Model Monitor and the inference server** to observe inference:
 
 1. Download the Windows x64 ZIP from [GitHub Releases](https://github.com/glzbcrt/token-trail/releases)
-   and extract the entire archive.
+   and extract the entire archive. Choose `token-trail-<version>-win-x64-with-model.zip`
+   for the complete bundle, or `token-trail-<version>-win-x64-without-model.zip`
+   if you already have the model. For the latter, prepare the model under
+   `models\Qwen3-0.6B` in the extracted directory or adjust `--model-dir` below.
 2. Launch `TokenTrail.ModelMonitor.exe` with Windows tracing permissions
    (usually **Run as administrator**) and click **Start live**. Start capture
    before launching the server to include model-loading events.
 3. Open a separate PowerShell window in the extracted application directory and
-   start the inference server using the bundled model:
+   start the inference server using the bundled or separately prepared model:
 
    ```powershell
    .\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080
@@ -225,7 +229,8 @@ Model Monitor does not start the inference server or send requests for you.
 Its release executable is self-contained and does not require a separate .NET
 installation.
 
-Development builds are available as the `token-trail-win-x64` artifact on
+Development builds are available as the `token-trail-win-x64-with-model` and
+`token-trail-win-x64-without-model` artifacts on
 successful [Build and release workflow runs](https://github.com/glzbcrt/token-trail/actions/workflows/build-release.yml).
 
 For model downloads, setup, building from source, API usage, notebooks, profiling,

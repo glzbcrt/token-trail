@@ -132,6 +132,7 @@ public partial class MainWindow : Window
     {
         if (input is null) return;
         int count = 0;
+        bool showPermissionError = false;
         while (count < 2000 && input.Records.TryRead(out var record))
         {
             eventNames.Add(record.Name);
@@ -147,6 +148,7 @@ public partial class MainWindow : Window
             {
                 store.EndSource();
                 ended = true;
+                showPermissionError = input.LiveCapturePermissionDenied;
                 count++;
             }
             OpenButton.IsEnabled = LiveButton.IsEnabled = true;
@@ -155,6 +157,17 @@ public partial class MainWindow : Window
             StopButton.IsEnabled = false;
         }
         if (count > 0) RefreshViews();
+        if (showPermissionError)
+        {
+            MessageBox.Show(this,
+                "Windows denied permission to start live capture.\n\n" +
+                "Model Monitor uses Event Tracing for Windows (ETW) to capture inference events and optional " +
+                "Windows File I/O information. You need administrator privileges to capture this information.\n\n" +
+                "Close Model Monitor, right-click TokenTrail.ModelMonitor.exe, choose \"Run as administrator\", " +
+                "then click \"Start live\" again.\n\n" +
+                "You can still open saved .etl files without administrator privileges.",
+                "Live capture - administrator privileges required", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ClearEvents(object sender, RoutedEventArgs e)

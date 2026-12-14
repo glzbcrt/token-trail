@@ -1,9 +1,39 @@
+using System.ComponentModel;
+using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 
 namespace TokenTrail.ModelMonitor.Tests;
 
 public class TraceInputTests
 {
+    [Fact]
+    public void LivePermissionFailuresAreRecognizedIncludingWrappedWindowsErrors()
+    {
+        foreach (var error in new Exception[] {
+            new UnauthorizedAccessException("ETW access denied"),
+            new Win32Exception(5), new Win32Exception(1314),
+            new COMException("Access denied", unchecked((int)0x80070005)),
+            new InvalidOperationException("Cannot start ETW", new UnauthorizedAccessException()) })
+        {
+            using var input = new TraceInput();
+            input.ReportFailure(error, fromFile: false);
+            Assert.True(input.LiveCapturePermissionDenied, error.ToString());
+            Assert.Contains(error.Message, input.State);
+        }
+    }
+
+    [Fact]
+    public void FileReplayAndOtherCaptureErrorsDoNotClaimLivePermissionDenial()
+    {
+        using var replay = new TraceInput();
+        replay.ReportFailure(new UnauthorizedAccessException("Cannot read ETL"), fromFile: true);
+        Assert.False(replay.LiveCapturePermissionDenied);
+        using var live = new TraceInput();
+        live.ReportFailure(new IOException("Disk full"), fromFile: false);
+        Assert.False(live.LiveCapturePermissionDenied);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

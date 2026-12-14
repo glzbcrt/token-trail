@@ -52,7 +52,7 @@ distributing enabled binaries.
 [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) at revision
 `c1899de289a04d12100db370d81485cdf75e47ca` is Apache-2.0 licensed.
 Prepared assets retain the upstream `LICENSE` and `README.md` in the model
-directory. Release ZIPs include these original assets and their verification
+directory. With-model release ZIPs include these original assets and their verification
 manifest under `models\Qwen3-0.6B`. They are excluded from Git, not converted
 or relicensed. The model's Apache 2.0 license is separate from Token Trail's
 MIT license.

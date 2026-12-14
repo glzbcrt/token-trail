@@ -117,22 +117,36 @@ jobs:
           python .\tools\prepare_assets.py --model-dir .\models\Qwen3-0.6B
           if ($LASTEXITCODE -ne 0) { throw 'Model asset preparation failed.' }
 
-      - name: Prepare Windows package
+      - name: Prepare both Windows packages
         id: package
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "build-$env:GITHUB_RUN_NUMBER" }
-          $archive = .\tools\package_release.ps1 -Version $version `
-            -VisualStudioPath $env:VS_INSTALLATION -CudaPath $env:CUDA_PATH `
-            -ModelDirectory .\models\Qwen3-0.6B
-          $directory = Join-Path $env:RUNNER_TEMP 'token-trail-win-x64'
-          Expand-Archive -LiteralPath $archive -DestinationPath $directory -Force
-          "directory=$directory" >> $env:GITHUB_OUTPUT
+          foreach ($variant in @('without-model', 'with-model')) {
+            $parameters = @{
+              Version = $version
+              VisualStudioPath = $env:VS_INSTALLATION
+              CudaPath = $env:CUDA_PATH
+              ModelDirectory = '.\models\Qwen3-0.6B'
+              IncludeModel = ($variant -eq 'with-model')
+            }
+            $archive = .\tools\package_release.ps1 @parameters
+            $directory = Join-Path $env:RUNNER_TEMP "token-trail-win-x64-$variant"
+            Expand-Archive -LiteralPath $archive -DestinationPath $directory -Force
+            "$($variant.Replace('-', '_'))=$directory" >> $env:GITHUB_OUTPUT
+          }
 
-      - name: Upload Windows package
+      - name: Upload Windows package without model
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: token-trail-win-x64
-          path: ${{ steps.package.outputs.directory }}
+          name: token-trail-win-x64-without-model
+          path: ${{ steps.package.outputs.without_model }}
+          if-no-files-found: error
+
+      - name: Upload Windows package with model
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: token-trail-win-x64-with-model
+          path: ${{ steps.package.outputs.with_model }}
           if-no-files-found: error
 
   release:
@@ -144,10 +158,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download Windows package
+      - name: Download both Windows packages
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: token-trail-win-x64
+          pattern: token-trail-win-x64-*
+          merge-multiple: true
           path: release
 
       - name: Create or update release
@@ -156,16 +171,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $package = Join-Path $PWD "release\token-trail-$env:RELEASE_TAG-win-x64"
-          $archive = "$package.zip"
-          Compress-Archive -LiteralPath $package -DestinationPath $archive -CompressionLevel Optimal -Force
+          $archives = foreach ($variant in @('without-model', 'with-model')) {
+            $package = Join-Path $PWD "release\token-trail-$env:RELEASE_TAG-win-x64-$variant"
+            $archive = "$package.zip"
+            Compress-Archive -LiteralPath $package -DestinationPath $archive -CompressionLevel Optimal -Force
+            $archive
+          }
           gh release view $env:RELEASE_TAG *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:RELEASE_TAG $archive --clobber
+            gh release upload $env:RELEASE_TAG @archives --clobber
           } else {
             $options = @('--verify-tag', '--generate-notes', '--title', "Token Trail $env:RELEASE_TAG",
-              '--notes', 'Windows x64: extract the entire ZIP, start live capture in TokenTrail.ModelMonitor.exe, then run .\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080 from the extracted directory. The pinned Qwen3-0.6B weights, configuration, tokenizer, original Apache-2.0 license, and model card are included. Model Monitor is self-contained and single-file. The server requires a compatible NVIDIA driver/GPU (compute capability 8.6 or newer). See the bundled README for setup.')
+              '--notes', 'Windows x64: choose the with-model ZIP for the complete pinned Qwen3-0.6B assets, including the original Apache-2.0 license and model card, or the smaller without-model ZIP to use separately downloaded assets. Both include the inference server and self-contained Model Monitor. Extract the entire ZIP, start live capture in TokenTrail.ModelMonitor.exe, then run .\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080 (adjust the model path if needed). The server requires a compatible NVIDIA driver/GPU (compute capability 8.6 or newer). See the bundled README for setup.')
             if ($env:RELEASE_TAG -match '-') { $options += '--prerelease' }
-            gh release create $env:RELEASE_TAG $archive @options
+            gh release create $env:RELEASE_TAG @archives @options
           }
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed.' }

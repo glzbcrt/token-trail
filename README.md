@@ -175,6 +175,31 @@ semantic-retrieval embedding model.
 
 ![Embedding head configuration and captured output vector values](screenshots/token-trail06.jpg)
 
+### NVTX: model loading
+
+NVIDIA Nsight Systems shows model initialization as a blue `model.load` range.
+Nested `tensor.loaded[...]` ranges group each tensor's GPU upload, with
+`tensor.gpu.allocated[...]` marks reporting allocated bytes and
+`tensor.gpu.copy[...]` ranges showing host-to-device transfers. Labels identify
+the tensor name, shape, precision, and transfer size, making the embedding
+table and individual transformer weights easy to locate. All loading
+annotations use blue; the CUDA API and ETW tracks provide related activity.
+
+![Nsight Systems showing blue model-loading ranges, tensor allocations, and host-to-device copies](screenshots/nvtx01.jpg)
+
+### NVTX: reasoning and answer generation
+
+The red `generation[thinking=true]` range contains orange `thinking-tokens`
+followed by cyan `non-thinking-tokens`, separating reasoning from answer
+generation. Expanding a group reveals red `token[index]` ranges, purple
+`kernels execution` ranges for decoder work, and green `sampling` ranges for
+token selection. The `sampling.selected_token[id=...]` mark records the chosen
+token ID. These nested annotations connect each generated token to its
+computation and sampling steps. NVTX ranges describe host-side work; CUDA
+activity tracks are needed to inspect actual GPU execution timing.
+
+![Nsight Systems showing thinking and non-thinking token groups with nested kernel execution, sampling, and selected-token annotations](screenshots/nvtx02.jpg.png)
+
 ## Running
 
 **Requirements**

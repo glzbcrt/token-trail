@@ -127,7 +127,11 @@ The **Build and release** workflow builds Windows x64 Release binaries on pushes
 to `main` and pull requests only when files under `src/` change. Version tags
 and manual runs still build regardless of changed paths. It uses Visual Studio
 2026, CUDA 13.5, and .NET 10. CPU-only tests and non-interactive Model Monitor
-tests run before packaging. The desktop-focus-dependent WPF navigation test
+tests run before packaging. CI downloads the original model assets at the pinned
+revision using `tools\prepare_assets.py`, verifying file sizes and upstream
+Git/LFS hashes. Packaging rechecks every model file against the generated
+SHA-256 manifest and rejects missing, modified, or wrong-revision assets.
+The desktop-focus-dependent WPF navigation test
 and model/GPU inference tests remain local checks, not release-runner checks.
 
 Every successful run uploads the unpacked package as the `token-trail-win-x64`
@@ -139,12 +143,20 @@ and attaches `token-trail-v0.1.0-win-x64.zip`. Tags containing a hyphen, such as
 The ZIP contains `token-trail.exe`, **one self-contained
 `TokenTrail.ModelMonitor.exe`** (no separate .NET installation required),
 app-local x64 MSVC runtime DLLs for the native server, documentation, both
-telemetry atlases, and redistribution notices. Extract the entire ZIP into one
+telemetry atlases, redistribution notices, and the complete original
+**Qwen3-0.6B model** under `models\Qwen3-0.6B`. The model directory includes
+weights, configuration, tokenizer assets, its upstream Apache 2.0 `LICENSE`,
+model card (`README.md`), and the verified asset manifest. Model files remain
+unmodified and separately licensed; Token Trail's code remains MIT-licensed.
+Extract the entire ZIP into one
 directory before running either application. The inference server statically
 links the CUDA runtime, but still requires a compatible NVIDIA driver and GPU;
 the release targets compute capability 8.6 with PTX for newer devices.
-Model weights are **not included**: prepare/download the model separately and
-pass its directory using `--model-dir`.
+No separate model download is needed for packaged builds. From the extracted
+directory, start the monitor and server as described in the
+[Running instructions](../README.md#running), passing
+`--model-dir .\models\Qwen3-0.6B` to the server. Source checkouts still require
+the [asset preparation step](#model-assets). Model weights remain excluded from Git.
 
 ## Jupyter notebook examples
 

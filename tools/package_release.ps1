@@ -9,12 +9,37 @@ param(
     [string] $CudaPath,
     [string] $NativeDirectory = "$PSScriptRoot\..\out\x64\Release",
     [string] $MonitorDirectory = "$PSScriptRoot\..\out\publish\monitor",
+    [string] $ModelDirectory = "$PSScriptRoot\..\models\Qwen3-0.6B",
     [string] $OutputDirectory = "$PSScriptRoot\..\out\packages"
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
+$modelFiles = @('config.json', 'generation_config.json', 'tokenizer_config.json',
+    'tokenizer.json', 'vocab.json', 'merges.txt', 'model.safetensors', 'LICENSE', 'README.md')
+$manifestPath = Join-Path $ModelDirectory 'asset-manifest.json'
+if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw 'Missing model asset manifest. Run tools\prepare_assets.py with --model-dir first.'
+}
+$manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+$constants = Get-Content -LiteralPath (Join-Path $root 'src\inference\constants.h') -Raw
+$modelId = [regex]::Match($constants, '(?m)^#define MODEL_ID "([^"]+)"').Groups[1].Value
+$revision = [regex]::Match($constants, '(?m)^#define MODEL_REVISION "([^"]+)"').Groups[1].Value
+if (!$modelId -or !$revision -or $manifest.model -ne $modelId -or $manifest.revision -ne $revision) {
+    throw 'Model asset manifest does not match the model/revision pinned by the inference server.'
+}
+foreach ($file in $modelFiles) {
+    $path = Join-Path $ModelDirectory $file
+    $description = $manifest.files[$file]
+    if (!$description -or !(Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "Missing required model asset or manifest entry: $file"
+    }
+    if ((Get-Item -LiteralPath $path).Length -ne $description.size -or
+        (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $description.sha256) {
+        throw "Model asset failed size/SHA-256 verification: $file"
+    }
+}
 $server = Join-Path $NativeDirectory 'token-trail.exe'
 $monitor = Join-Path $MonitorDirectory 'TokenTrail.ModelMonitor.exe'
 foreach ($file in @($server, $monitor)) {
@@ -44,6 +69,10 @@ try {
     }
     foreach ($directory in @('assets', 'docs', 'screenshots')) {
         Copy-Item -LiteralPath (Join-Path $root $directory) -Destination $stage.FullName -Recurse
+    }
+    $model = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'models\Qwen3-0.6B') -Force
+    foreach ($file in $modelFiles + @('asset-manifest.json')) {
+        Copy-Item -LiteralPath (Join-Path $ModelDirectory $file) -Destination $model.FullName
     }
     $licenses = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'licenses')
     $vendorLicenses = @{
@@ -83,6 +112,13 @@ try {
         foreach ($file in @('token-trail.exe', 'TokenTrail.ModelMonitor.exe', 'vcruntime140.dll',
                 'README.md', 'LICENSE', 'docs/README.md', 'screenshots/token-trail01.jpg')) {
             if (!$zip.GetEntry("$name/$file")) { throw "Release ZIP is missing $file." }
+        }
+        foreach ($file in $modelFiles + @('asset-manifest.json')) {
+            $entry = $zip.GetEntry("$name/models/Qwen3-0.6B/$file")
+            if (!$entry) { throw "Release ZIP is missing model asset $file." }
+            if ($file -ne 'asset-manifest.json' -and $entry.Length -ne $manifest.files[$file].size) {
+                throw "Release ZIP contains a truncated model asset: $file"
+            }
         }
         $executables = @($zip.Entries | Where-Object FullName -Like '*.exe')
         if ($executables.Count -ne 2) { throw 'Release ZIP must contain exactly the server and monitor executables.' }

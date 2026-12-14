@@ -53,6 +53,10 @@ extern "C"
     bool gpu_model_logits(Model *model, const LogitsRequest *request, LogitsResult *result, char *error);
     void logits_result_free(LogitsResult *result);
 
+    /* Check CUDA device 0, this binary's kernels, and available memory for the
+   selected resident workload before reading model assets. */
+    bool gpu_decoder_check(int capacity, bool bf16, char *error);
+
     /* Upload all weights and allocate per-layer caches/workspaces on one GPU.
    BF16 selects two-byte weights, activations and KV; accumulation, attention
    scores/softmax and logits stay FP32. Host outputs are always expanded FP32.

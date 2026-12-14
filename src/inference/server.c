@@ -1127,6 +1127,11 @@ static int server_main(int argc, char **argv)
         goto cleanup;
     }
 
+    if (!gpu_decoder_check(arguments.context_size, arguments.bf16, error))
+    {
+        goto cleanup;
+    }
+
     /* A listening socket must never advertise readiness for a metadata-only
        model: all resident weights, caches and GPU workspaces are opened first. */
     if (!tokenizer_open(arguments.model_directory, &tokenizer, error) ||

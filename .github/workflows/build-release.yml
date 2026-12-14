@@ -107,12 +107,23 @@ jobs:
             -p:DebugType=embedded
           if ($LASTEXITCODE -ne 0) { throw 'Model Monitor publish failed.' }
 
+      - name: Test model packaging
+        run: |
+          python .\tests\test_package_release.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Model packaging tests failed.' }
+
+      - name: Download and verify pinned Qwen3-0.6B assets
+        run: |
+          python .\tools\prepare_assets.py --model-dir .\models\Qwen3-0.6B
+          if ($LASTEXITCODE -ne 0) { throw 'Model asset preparation failed.' }
+
       - name: Prepare Windows package
         id: package
         run: |
           $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "build-$env:GITHUB_RUN_NUMBER" }
           $archive = .\tools\package_release.ps1 -Version $version `
-            -VisualStudioPath $env:VS_INSTALLATION -CudaPath $env:CUDA_PATH
+            -VisualStudioPath $env:VS_INSTALLATION -CudaPath $env:CUDA_PATH `
+            -ModelDirectory .\models\Qwen3-0.6B
           $directory = Join-Path $env:RUNNER_TEMP 'token-trail-win-x64'
           Expand-Archive -LiteralPath $archive -DestinationPath $directory -Force
           "directory=$directory" >> $env:GITHUB_OUTPUT
@@ -129,7 +140,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
     needs: build
     runs-on: windows-2025-vs2026
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -153,7 +164,7 @@ jobs:
             gh release upload $env:RELEASE_TAG $archive --clobber
           } else {
             $options = @('--verify-tag', '--generate-notes', '--title', "Token Trail $env:RELEASE_TAG",
-              '--notes', 'Windows x64: extract the ZIP, then run TokenTrail.ModelMonitor.exe or token-trail.exe. Model Monitor is self-contained and single-file. The server requires a compatible NVIDIA driver/GPU (compute capability 8.6 or newer) and separately downloaded Qwen3-0.6B model assets. Model weights are not included. See the bundled README for setup.')
+              '--notes', 'Windows x64: extract the entire ZIP, start live capture in TokenTrail.ModelMonitor.exe, then run .\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080 from the extracted directory. The pinned Qwen3-0.6B weights, configuration, tokenizer, original Apache-2.0 license, and model card are included. Model Monitor is self-contained and single-file. The server requires a compatible NVIDIA driver/GPU (compute capability 8.6 or newer). See the bundled README for setup.')
             if ($env:RELEASE_TAG -match '-') { $options += '--prerelease' }
             gh release create $env:RELEASE_TAG $archive @options
           }

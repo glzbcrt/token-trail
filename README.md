@@ -181,28 +181,42 @@ semantic-retrieval embedding model.
 
 - Windows x64.
 - A compatible **NVIDIA GPU** with sufficient GPU memory and an up-to-date NVIDIA
-  driver. Inference runs on the GPU; there is no CPU fallback.
+  driver. Standard builds require **CUDA compute capability 8.6 or newer** and a
+  **CUDA 13.x-compatible driver**. Inference runs on the GPU; there is no CPU fallback.
 - The **Qwen/Qwen3-0.6B model**, including its weights, configuration, and tokenizer
-  files. Model assets are required and are **not included** in the application ZIP.
-  Follow the [model download instructions](docs/README.md#model-assets).
+  files. These are **included in the application ZIP** under `models\Qwen3-0.6B`,
+  together with the original Apache 2.0 license and model card. Source checkouts
+  still need the [model preparation step](docs/README.md#model-assets).
+
+The server checks CUDA device 0, compatibility with its compiled kernels, and
+currently available GPU memory before loading model assets or opening its HTTP
+listener. The default FP32/2,048-token workload budgets approximately **3.19 GiB**
+of free GPU memory after CUDA initialization, including 64 MiB of headroom;
+`--bf16` reduces that to approximately **1.75 GiB**. Larger context sizes need more
+memory. A failed check explains how to update the driver, free memory, or reduce
+the workload. Actual allocation failures are still reported if available memory
+changes after the check.
+
+Model Monitor performs an advisory local GPU/driver/total-memory check at startup.
+An unsupported GPU produces a warning but **does not prevent the monitor opening**
+or viewing saved traces. Its check assumes the default FP32 workload; the server's
+check uses the actual precision, context size, and currently free memory.
 
 Run **both Model Monitor and the inference server** to observe inference:
 
 1. Download the Windows x64 ZIP from [GitHub Releases](https://github.com/glzbcrt/token-trail/releases)
    and extract the entire archive.
-2. Download and prepare the Qwen3-0.6B model as described above. Note the directory
-   containing its files, for example `C:\models\Qwen3-0.6B`.
-3. Launch `TokenTrail.ModelMonitor.exe` with Windows tracing permissions
+2. Launch `TokenTrail.ModelMonitor.exe` with Windows tracing permissions
    (usually **Run as administrator**) and click **Start live**. Start capture
    before launching the server to include model-loading events.
-4. Open a separate PowerShell window in the extracted application directory and
-   start the inference server, replacing the model path with your own:
+3. Open a separate PowerShell window in the extracted application directory and
+   start the inference server using the bundled model:
 
    ```powershell
-   .\token-trail.exe --model-dir C:\models\Qwen3-0.6B --port 8080
+   .\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080
    ```
 
-5. Keep **both applications running**, then send requests to
+4. Keep **both applications running**, then send requests to
    `http://127.0.0.1:8080` using the [notebook examples](docs/README.md#jupyter-notebook-examples)
    or the [HTTP API](docs/README.md#http-interface). Select a request in Model
    Monitor to inspect its events and outputs.

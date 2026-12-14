@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import http.client
 import json
 import math
+import os
 import queue
 import re
 import signal
@@ -151,6 +152,47 @@ def start_chat(port, request, path="/v1/chat/completions"):
 
 
 class ServerArgumentsTests(unittest.TestCase):
+    def test_missing_gpu_fails_before_loading_model_assets(self):
+        process = subprocess.run(
+            [str(SERVER), "--model-dir", str(ROOT / "nonexistent-gpu-check-model"), "--port", "0"],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": "-1"},
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("GPU compatibility check failed", process.stderr)
+        self.assertIn("no CPU fallback", process.stderr)
+        self.assertNotIn("Listening on", process.stdout)
+        self.assertNotIn("GPU check passed", process.stdout)
+
+    def test_default_gpu_workload_budget_matches_monitor_advisory(self):
+        with tempfile.TemporaryDirectory(prefix="token-trail-empty-model-") as directory:
+            for arguments, budget in (([], "FP32 workload budget 3.19 GiB."),
+                                      (["--bf16"], "BF16 workload budget 1.75 GiB.")):
+                with self.subTest(arguments=arguments):
+                    process = subprocess.run(
+                        [str(SERVER), "--model-dir", directory, "--port", "0", *arguments],
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertNotEqual(process.returncode, 0)
+                    self.assertIn("GPU check passed:", process.stdout)
+                    self.assertIn(budget, process.stdout)
+                    self.assertNotIn("Listening on", process.stdout)
+
+    def test_insufficient_gpu_memory_rejects_workload_before_loading_assets(self):
+        process = subprocess.run(
+            [str(SERVER), "--model-dir", str(ROOT / "nonexistent-gpu-check-model"),
+             "--context-size", "40960", "--port", "0"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if "GPU check passed:" in process.stdout:
+            self.skipTest("This GPU has enough free memory even for the maximum context.")
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn("GPU compatibility check failed", process.stderr)
+        self.assertIn("GiB free", process.stderr)
+        self.assertIn("--context-size 40960", process.stderr)
+        self.assertIn("Close other GPU applications", process.stderr)
+        self.assertNotIn("Listening on", process.stdout)
+
     def test_bf16_flag_is_optional_standalone_and_order_independent(self):
         with tempfile.TemporaryDirectory(prefix="token-trail-empty-model-") as directory:
             for arguments in (

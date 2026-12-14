@@ -790,6 +790,105 @@ static bool upload_tensor(void **destination, const void *source, size_t bytes, 
     return cuda_step(copied, "copy tensor weights to GPU", error);
 }
 
+static size_t decoder_required_bytes(int capacity, bool bf16)
+{
+    size_t hidden = HIDDEN;
+    size_t layer_weights = 2 * hidden + 2 * HEAD_DIM + 2 * hidden * MODEL_QUERY_WIDTH + 2 * hidden * MODEL_KV_WIDTH +
+                           3 * hidden * INTERMEDIATE;
+    size_t elements = (size_t)VOCABULARY * hidden + hidden + MODEL_LAYER_COUNT * layer_weights;
+    elements += (size_t)2 * MODEL_LAYER_COUNT * capacity * MODEL_KV_WIDTH;
+
+    for (int stage = 0; stage < BLOCK_STAGE_COUNT; ++stage)
+    {
+        elements += (size_t)capacity * block_stage_width((BlockStage)stage);
+    }
+
+    size_t bytes = elements * (bf16 ? BF16_ELEMENT_BYTES : sizeof(float));
+    bytes += ((size_t)capacity * QUERY_HEADS * capacity + VOCABULARY) * sizeof(float);
+    bytes += ((size_t)2 * capacity + 1) * sizeof(int);
+    /* Leave room for allocator granularity and driver bookkeeping beyond the
+       CUDA context, which cudaMemGetInfo already accounts for. */
+    return bytes + (size_t)64 * 1024 * 1024;
+}
+
+extern "C" bool gpu_decoder_check(int capacity, bool bf16, char *error)
+{
+    if (capacity < 1 || capacity > MODEL_POSITION_LIMIT)
+    {
+        snprintf(error, MODEL_ERROR_CAPACITY, "Invalid decoder capacity; require 1..%d.", MODEL_POSITION_LIMIT);
+        return false;
+    }
+
+    int count = 0;
+    cudaError_t status = cudaGetDeviceCount(&count);
+
+    if (status != cudaSuccess || count == 0)
+    {
+        snprintf(error, MODEL_ERROR_CAPACITY,
+                 "GPU compatibility check failed: %s. An NVIDIA CUDA GPU and a compatible NVIDIA driver are "
+                 "required; there is no CPU fallback. Install/update the driver and check CUDA_VISIBLE_DEVICES.",
+                 status == cudaSuccess ? "no visible CUDA device" : cudaGetErrorString(status));
+        return false;
+    }
+
+    cudaDeviceProp properties = {};
+
+    if (!cuda_step(cudaSetDevice(0), "GPU compatibility: select CUDA device 0", error) ||
+        !cuda_step(cudaGetDeviceProperties(&properties, 0), "GPU compatibility: read device properties", error))
+    {
+        return false;
+    }
+
+    if (bf16 && properties.major < 8)
+    {
+        snprintf(error, MODEL_ERROR_CAPACITY,
+                 "GPU compatibility check failed: %s (compute %d.%d) does not support "
+                 "the BF16 workload; use an NVIDIA Ampere or newer GPU.",
+                 properties.name, properties.major, properties.minor);
+        return false;
+    }
+
+    cudaFuncAttributes attributes = {};
+    status = bf16 ? cudaFuncGetAttributes(&attributes, rms_norm<__nv_bfloat16>)
+                  : cudaFuncGetAttributes(&attributes, rms_norm<float>);
+
+    if (status != cudaSuccess)
+    {
+        snprintf(error, MODEL_ERROR_CAPACITY,
+                 "GPU compatibility check failed: %s (compute %d.%d) cannot load this server's CUDA kernels: %s. "
+                 "Update the NVIDIA driver or use a server build targeting this GPU.",
+                 properties.name, properties.major, properties.minor, cudaGetErrorString(status));
+        return false;
+    }
+
+    size_t available = 0;
+    size_t total = 0;
+
+    if (!cuda_step(cudaMemGetInfo(&available, &total), "GPU compatibility: query available GPU memory", error))
+    {
+        return false;
+    }
+
+    size_t required = decoder_required_bytes(capacity, bf16);
+    constexpr double gib = 1024.0 * 1024.0 * 1024.0;
+
+    if (available < required)
+    {
+        snprintf(error, MODEL_ERROR_CAPACITY,
+                 "GPU compatibility check failed: %s has %.2f GiB free (%.2f GiB total); %s with --context-size %d "
+                 "needs approximately %.2f GiB including 64 MiB headroom. Close other GPU applications, reduce "
+                 "--context-size, or use --bf16.",
+                 properties.name, available / gib, total / gib, bf16 ? "BF16" : "FP32", capacity, required / gib);
+        return false;
+    }
+
+    printf("GPU check passed: CUDA device 0, %s (compute %d.%d), %.2f GiB free / %.2f GiB total; "
+           "%s workload budget %.2f GiB.\n\n",
+           properties.name, properties.major, properties.minor, available / gib, total / gib, bf16 ? "BF16" : "FP32",
+           required / gib);
+    return true;
+}
+
 /* Upload the embedding/final norm and one host layer at a time, retaining all
    device weights. Allocate fixed-capacity caches/scratch; unwind partial loads. */
 template <typename T> static bool open_decoder(Model *model, int capacity, GpuDecoder **output, char *error)

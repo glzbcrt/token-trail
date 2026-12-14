@@ -19,19 +19,93 @@
 #include <string.h>
 #include <nvtx3/nvToolsExt.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+    uint32_t profiling_color_current(void);
+    uint32_t profiling_color_push(uint32_t color);
+    void profiling_color_pop(void);
+#ifdef __cplusplus
+}
+#endif
+
 static inline void profiling_begin(const char *label)
 {
-    nvtxRangePushA(label);
+    uint32_t color = 0;
+
+    if (strcmp(label, "prefill") == 0)
+    {
+        color = 0xFFFFFF00;
+    }
+    else if (strcmp(label, "sampling") == 0)
+    {
+        color = 0xFF00FF00;
+    }
+    else if (strcmp(label, "kernels execution") == 0)
+    {
+        color = 0xFF800080;
+    }
+    else if (strcmp(label, "thinking-tokens") == 0)
+    {
+        color = 0xFFFFA500;
+    }
+    else if (strcmp(label, "non-thinking-tokens") == 0)
+    {
+        color = 0xFF00FFFF;
+    }
+    else if (strncmp(label, "token[", 6) == 0 || strncmp(label, "generation[", 11) == 0)
+    {
+        color = 0xFFFF0000;
+    }
+    else if (strcmp(label, "model.load") == 0 || strncmp(label, "tensor.loaded[", 14) == 0 ||
+             strncmp(label, "tensor.gpu.", 11) == 0)
+    {
+        color = 0xFF0000FF;
+    }
+
+    color = profiling_color_push(color);
+
+    if (color == 0)
+    {
+        nvtxRangePushA(label);
+        return;
+    }
+
+    nvtxEventAttributes_t event = {0};
+    event.version = NVTX_VERSION;
+    event.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+    event.colorType = NVTX_COLOR_ARGB;
+    event.color = color;
+    event.messageType = NVTX_MESSAGE_TYPE_ASCII;
+    event.message.ascii = label;
+    nvtxRangePushEx(&event);
 }
 
 static inline void profiling_end(void)
 {
     nvtxRangePop();
+    profiling_color_pop();
 }
 
 static inline void profiling_mark(const char *label)
 {
-    nvtxMarkA(label);
+    uint32_t color = profiling_color_current();
+
+    if (color == 0)
+    {
+        nvtxMarkA(label);
+        return;
+    }
+
+    nvtxEventAttributes_t event = {0};
+    event.version = NVTX_VERSION;
+    event.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+    event.colorType = NVTX_COLOR_ARGB;
+    event.color = color;
+    event.messageType = NVTX_MESSAGE_TYPE_ASCII;
+    event.message.ascii = label;
+    nvtxMarkEx(&event);
 }
 
 static inline void profiling_mark_bytes(const char *label, uint64_t bytes)
@@ -39,6 +113,8 @@ static inline void profiling_mark_bytes(const char *label, uint64_t bytes)
     nvtxEventAttributes_t event = {0};
     event.version = NVTX_VERSION;
     event.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+    event.colorType = NVTX_COLOR_ARGB;
+    event.color = 0xFF0000FF;
     event.messageType = NVTX_MESSAGE_TYPE_ASCII;
     event.message.ascii = label;
     event.payloadType = NVTX_PAYLOAD_TYPE_UNSIGNED_INT64;
@@ -95,6 +171,14 @@ static inline void profiling_selected_token(int token)
     nvtxEventAttributes_t event = {0};
     event.version = NVTX_VERSION;
     event.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
+    uint32_t color = profiling_color_current();
+
+    if (color != 0)
+    {
+        event.colorType = NVTX_COLOR_ARGB;
+        event.color = color;
+    }
+
     event.messageType = NVTX_MESSAGE_TYPE_ASCII;
     event.message.ascii = label;
     event.payloadType = NVTX_PAYLOAD_TYPE_UNSIGNED_INT64;

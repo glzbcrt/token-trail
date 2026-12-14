@@ -113,6 +113,10 @@
     <ClCompile Include="text_heads.c" />
     <ClCompile Include="decisions.c" />
     <ClCompile Include="etw.c" />
+    <ClCompile Include="profiling.cpp">
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <CudaCompile Include="embedding.cu" />
     <CudaCompile Include="transformer.cu" />
     <ClInclude Include="block.h" />

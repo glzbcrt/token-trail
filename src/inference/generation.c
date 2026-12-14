@@ -447,9 +447,6 @@ static void thinking_observe(const GenerationRequest *request, const GenerationR
     {
         *open = true;
         engine_etw_thinking_begin(index, request->max_tokens, request->max_reasoning_tokens);
-        snprintf(label, sizeof(label), "thinking.start[max_tokens=%d,max_reasoning_tokens=%d]", request->max_tokens,
-                 request->max_reasoning_tokens);
-        profiling_mark(label);
     }
 
     if (!*open)
@@ -698,8 +695,12 @@ static bool generation_run_with_decoder(GpuDecoder *decoder, Tokenizer *tokenize
     bool cancelled = false;
     bool token_range_open = false;
     bool thinking_open = false;
+    bool thinking_tokens = request->enable_thinking;
+    bool token_group_open = true;
     int cache_tokens = 0;
     ReasoningBudget budget = {0};
+
+    profiling_begin(request->enable_thinking ? "thinking-tokens" : "non-thinking-tokens");
     memset(result, 0, sizeof(*result));
     engine_etw_generation_begin(request->prompt_count, request->max_tokens, request->max_reasoning_tokens,
                                 request->enable_thinking, &request->sampling, sampler_seed(request->sampler),
@@ -744,8 +745,10 @@ static bool generation_run_with_decoder(GpuDecoder *decoder, Tokenizer *tokenize
     token_range_open = true;
     profiling_begin("prefill");
     engine_etw_phase_begin(true, 0, -1, 0, request->prompt_count);
+    profiling_begin("kernels execution");
     bool prefilled = gpu_decoder_prefill(decoder, request->prompt_ids, request->prompt_count, logits,
                                          request->inspect_logits ? inspect_prompt : NULL, result->prompt_logits, error);
+    profiling_end();
     if (prefilled)
     {
         cache_tokens = request->prompt_count;
@@ -871,9 +874,22 @@ static bool generation_run_with_decoder(GpuDecoder *decoder, Tokenizer *tokenize
         profiling_end();
         token_range_open = false;
 
+        if (thinking_tokens && !budget.active)
+        {
+            profiling_end();
+            token_group_open = false;
+            thinking_tokens = false;
+        }
+
         if (stopped)
         {
             break;
+        }
+
+        if (!token_group_open)
+        {
+            profiling_begin("non-thinking-tokens");
+            token_group_open = true;
         }
 
         /* Appending this token produces the next token's logits, so its work
@@ -881,7 +897,9 @@ static bool generation_run_with_decoder(GpuDecoder *decoder, Tokenizer *tokenize
         profiling_token_begin(result->count);
         token_range_open = true;
         engine_etw_phase_begin(false, result->count, token, cache_tokens, 1);
+        profiling_begin("kernels execution");
         bool appended = gpu_decoder_append(decoder, &token, 1, logits, error);
+        profiling_end();
 
         if (appended)
         {
@@ -898,6 +916,12 @@ static bool generation_run_with_decoder(GpuDecoder *decoder, Tokenizer *tokenize
         }
     }
 
+    if (token_group_open)
+    {
+        profiling_end();
+        token_group_open = false;
+    }
+
     success = finish_result(tokenizer, request, result, error);
 
 cleanup:
@@ -912,6 +936,11 @@ cleanup:
     }
 
     if (token_range_open)
+    {
+        profiling_end();
+    }
+
+    if (token_group_open)
     {
         profiling_end();
     }

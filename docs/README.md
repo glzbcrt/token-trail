@@ -6,7 +6,7 @@ This guide covers building, running, inspecting, and testing Token Trail.
 Run repository commands from the repository root, not the `docs` directory.
 
 - [Build and run](#build-and-run)
-- [Jupyter notebook examples](#jupyter-notebook-examples)
+- [HTTP request examples](#http-request-examples)
 - [Model Monitor](#model-monitor)
 - [Model assets](#model-assets)
 - [HTTP interface](#http-interface)
@@ -168,18 +168,17 @@ variant by default. Add `-IncludeModel` to produce the with-model variant;
 `-ModelDirectory` selects the prepared assets to verify and bundle. The
 without-model variant does not read or require model assets.
 
-## Jupyter notebook examples
+## HTTP request examples
 
-The `requests` directory contains four notebooks. Each imports the same
-[`http_client.py`](../requests/http_client.py) helper; HTTP requests use Python's
-standard library, with no `requests` package dependency.
+The [`requests`](../requests) directory contains ready-to-run `.http` examples
+for the chat completions, embeddings, decisions, and score endpoints:
 
-| Notebook | Sample request |
+| Request folder | Sample request |
 | --- | --- |
-| [Generation](../requests/generation.ipynb) | Generate an assistant response with `/v1/chat/completions`. |
-| [Embedding](../requests/embedding.ipynb) | Inspect a normalized text vector from `/v1/embeddings`. |
-| [Decision](../requests/decision.ipynb) | Ask predicate, choice, and rubric-score questions with `/v1/decisions`. |
-| [Score](../requests/score.ipynb) | Inspect the untrained scalar-head output from `/v1/score`. |
+| [`generation`](../requests/generation) | Generate an assistant response with `/v1/chat/completions`. |
+| [`embedding`](../requests/embedding) | Inspect a normalized text vector from `/v1/embeddings`. |
+| [`decision`](../requests/decision) | Ask predicate, choice, and rubric-score questions with `/v1/decisions`. |
+| [`score`](../requests/score) | Inspect the untrained scalar-head output from `/v1/score`. |
 
 Start the inference server first:
 
@@ -187,23 +186,15 @@ Start the inference server first:
 .\out\x64\Release\token-trail.exe --model-dir .\models\Qwen3-0.6B --port 8080
 ```
 
-Open a notebook in VS Code with Jupyter support or in JupyterLab, select a
-Python 3 kernel, and **Run All**. If the selected Python environment has no
-notebook kernel, install it in that environment with
-`python -m pip install ipykernel`. The examples support a kernel working
-directory of either the repository root or `requests`.
+Open the `.http` files in VS Code and use the VS Code **REST Client** extension
+to send an individual request or all requests in a file. The examples target
+`http://127.0.0.1:8080` by default; edit the URL if the server uses another
+address.
 
-The shared client defaults to `http://127.0.0.1:8080`. Set the
-`TOKEN_TRAIL_URL` environment variable or pass `base_url=` to `post` to use
-another address. `post` returns decoded JSON, uses a 120-second timeout
-(overridable with `timeout=`), and raises an exception containing the server's
-error body on HTTP failure. All four notebooks keep the full response in
-`response` and display a task-specific summary.
-
-Start Model Monitor's live capture before running cells to inspect ETW events,
-or capture NVTX and CUDA activity with NVIDIA Nsight Systems. Notebook outputs
-are intentionally not saved; embedding, decision, and scalar-head limitations
-are explained in the notebooks and in [Task Heads](../README.md#task-heads).
+Start Model Monitor's live capture before sending a request to inspect ETW
+events, or capture NVTX and CUDA activity with NVIDIA Nsight Systems. The
+embedding, decision, and scalar-head limitations are described in
+[Task Heads](../README.md#task-heads).
 
 ## Model Monitor
 

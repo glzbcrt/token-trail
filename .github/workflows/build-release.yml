@@ -94,8 +94,6 @@ jobs:
         run: |
           python .\tests\test_chat.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Chat tests failed.' }
-          python .\tests\test_http_client.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'HTTP client tests failed.' }
           python -m unittest discover -s .\tests -p 'test_*_reference.py' -v
           if ($LASTEXITCODE -ne 0) { throw 'Telemetry reference tests failed.' }
 

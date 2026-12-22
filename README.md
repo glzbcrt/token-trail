@@ -246,7 +246,7 @@ Run **both Model Monitor and the inference server** to observe inference:
    ```
 
 4. Keep **both applications running**, then send requests to
-   `http://127.0.0.1:8080` using the [notebook examples](docs/README.md#jupyter-notebook-examples)
+   `http://127.0.0.1:8080` using the [requests in the `requests` folder](requests)
    or the [HTTP API](docs/README.md#http-interface). Select a request in Model
    Monitor to inspect its events and outputs.
 
@@ -258,5 +258,5 @@ Development builds are available as the `token-trail-win-x64-with-model` and
 `token-trail-win-x64-without-model` artifacts on
 successful [Build and release workflow runs](https://github.com/glzbcrt/token-trail/actions/workflows/build-release.yml).
 
-For model downloads, setup, building from source, API usage, notebooks, profiling,
+For model downloads, setup, building from source, API usage, HTTP requests, profiling,
 and testing, see the [full documentation](docs/README.md).
